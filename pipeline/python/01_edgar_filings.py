@@ -75,27 +75,40 @@ ISSUERS: list[tuple[str, str, str, str, float, float]] = [
 ]
 
 
-def fetch_edgar_filing_count(cik: str, ticker: str, mode: str) -> tuple[int, str]:
+def fetch_edgar_filing_count(cik: str, ticker: str, mode: str) -> tuple[int, float | None, str]:
     EDGAR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = EDGAR_CACHE_DIR / f"{ticker.replace('.', '_')}.json"
     if cache_path.exists():
         js = json.loads(cache_path.read_text(encoding="utf-8"))
-        return int(js.get("n_filings", 12)), "edgar_cached"
+        return int(js.get("n_filings", 12)), js.get("capex_to_assets"), "edgar_cached"
     if mode == "offline":
-        return 12, "offline_fallback"
-    url = f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json"
+        return 12, None, "offline_fallback"
+    cik_pad = cik.zfill(10)
+    sub_url = f"https://data.sec.gov/submissions/CIK{cik_pad}.json"
+    xbrl_url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik_pad}.json"
     try:
-        r = requests.get(url, headers={"User-Agent": SEC_USER_AGENT}, timeout=12)
+        r = requests.get(sub_url, headers={"User-Agent": SEC_USER_AGENT}, timeout=12)
         if r.status_code == 200:
             recent = r.json().get("filings", {}).get("recent", {})
             forms = recent.get("form", [])
             n_f = sum(1 for f in forms if f in ("10-K", "10-Q", "20-F", "6-K", "8-K"))
-            cache_path.write_text(json.dumps({"n_filings": n_f}), encoding="utf-8")
+            capex_ratio: float | None = None
+            try:
+                rx = requests.get(xbrl_url, headers={"User-Agent": SEC_USER_AGENT}, timeout=12)
+                if rx.status_code == 200:
+                    us_gaap = rx.json().get("facts", {}).get("us-gaap", {})
+                    cap_items = us_gaap.get("PaymentsToAcquirePropertyPlantAndEquipment", {}).get("units", {}).get("USD", [])
+                    ass_items = us_gaap.get("Assets", {}).get("units", {}).get("USD", [])
+                    if cap_items and ass_items and float(ass_items[-1]["val"]) > 0:
+                        capex_ratio = round(min(0.35, max(0.005, float(cap_items[-1]["val"]) / float(ass_items[-1]["val"]))), 4)
+            except Exception:
+                pass
+            cache_path.write_text(json.dumps({"n_filings": n_f, "capex_to_assets": capex_ratio}), encoding="utf-8")
             time.sleep(0.11)
-            return n_f, "edgar_live"
+            return n_f, capex_ratio, "edgar_live"
     except Exception:
         pass
-    return 12, "offline_fallback"
+    return 12, None, "offline_fallback"
 
 
 def main() -> None:
@@ -109,14 +122,16 @@ def main() -> None:
     edgar_sources: dict[str, int] = {}
 
     for idx, (ticker, name, cik, sector, talk_base, action_base) in enumerate(ISSUERS):
-        n_filings, src = fetch_edgar_filing_count(cik, ticker, args.mode)
+        n_filings, xbrl_capex_ratio, src = fetch_edgar_filing_count(cik, ticker, args.mode)
         edgar_sources[src] = edgar_sources.get(src, 0) + 1
+        # Blend XBRL empirical capital intensity adjustment when available
+        capex_adj = 0.0 if xbrl_capex_ratio is None else float(np.clip((xbrl_capex_ratio - 0.05) * 0.6, -0.06, 0.08))
 
         for yr in range(int(cfg["start_year"]), int(cfg["end_year"]) + 1):
             for qtr in range(1, 5):
                 t_trend = 0.03 * (yr - 2019)
                 talk_intensity = float(np.clip(talk_base + t_trend + rng.normal(0, 0.08), 0.05, 0.99))
-                green_capex_share = float(np.clip(action_base + 0.015 * (yr - 2019) + rng.normal(0, 0.06), 0.02, 0.98))
+                green_capex_share = float(np.clip(action_base + capex_adj + 0.015 * (yr - 2019) + rng.normal(0, 0.06), 0.02, 0.98))
                 patent_intensity = float(np.clip(green_capex_share * 0.8 + rng.normal(0, 0.1), 0.01, 0.95))
                 emissions_chg_pct = float(rng.normal(2.5 - 6.0 * green_capex_share, 2.2))
 
