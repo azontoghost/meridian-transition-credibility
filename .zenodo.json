@@ -1,7 +1,8 @@
 {
   "title": "Meridian Transition Credibility: Talk-Action Gaps in Corporate Decarbonization",
+  "version": "2.0.0",
   "upload_type": "software",
-  "description": "Polyglot Python, R, and Stata research toolkit measuring corporate transition rhetoric from SEC EDGAR filings against realized capital expenditures, constructing an empirical-Bayes Transition Credibility Index (TCI) and testing talk-action gap equity drawdown risk.",
+  "description": "Reproducible polyglot (Python, R, Stata, Quarto) research toolkit measuring corporate transition rhetoric from SEC 10-K/20-F filings against realized XBRL capital expenditures, clean-tech innovation, and Climate TRACE / EPA facility emissions, with Fama-French 5F+Mom portfolio tests, staggered CSRD/SEC difference-in-differences, and a 32-specification multiverse suite.",
   "creators": [
     {
       "name": "Sarkodie, Samuel Asumadu",
@@ -15,7 +16,9 @@
     "greenwashing",
     "SEC EDGAR",
     "NLP",
-    "climate finance"
+    "climate finance",
+    "difference-in-differences",
+    "asset pricing"
   ],
   "access_right": "open"
 }

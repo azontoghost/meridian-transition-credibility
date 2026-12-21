@@ -1,9 +1,11 @@
 """
-Model 3 Stage 01: Corporate SEC EDGAR Filing & Capital Expenditure Panel (Python)
-Pulls live SEC EDGAR submissions & XBRL CapEx / R&D series (with offline/cache fallback)
-across 40 listed corporate issuers (2019-2024).
+Model 3 Stage 01a: Real SEC EDGAR 10-K / 20-F Filing Text & XBRL Panel (Python)
+Pulls live SEC EDGAR submissions, full-text Item 1A / MD&A climate passages,
+and multi-taxonomy XBRL companyfacts (us-gaap + ifrs-full) across 110 verified
+corporate issuers (2019-2026), strictly aligned by filing_date (zero look-ahead).
 
 Outputs:
+  - data/edgar_filings_annual.parquet
   - data/edgar_corporate_panel.parquet
   - output/stage01_provenance.json
 """
@@ -11,156 +13,443 @@ Outputs:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
+import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import time
 from typing import Any
 
+from bs4 import BeautifulSoup  # noqa: F401
+import html as html_lib
+from dotenv import load_dotenv
 import numpy as np
 import pandas as pd
 import requests
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT_DIR / ".env")
+
 DATA_DIR = ROOT_DIR / "data"
 RAW_DIR = DATA_DIR / "raw"
-EDGAR_CACHE_DIR = RAW_DIR / "edgar_cache"
+SUB_CACHE_DIR = RAW_DIR / "edgar_submissions"
+XBRL_CACHE_DIR = RAW_DIR / "edgar_xbrl"
+TEXT_CACHE_DIR = RAW_DIR / "edgar_text"
 OUTPUT_DIR = ROOT_DIR / "output"
 CONFIG_PATH = ROOT_DIR / "pipeline" / "config.json"
+UNIVERSE_PATH = ROOT_DIR / "pipeline" / "issuer_universe.json"
 
-SEC_USER_AGENT = "MeridianTransitionCredibility/1.0 (asumadusarkodiesamuel@yahoo.com)"
+SEC_USER_AGENT = os.environ.get(
+    "SEC_USER_AGENT",
+    "MeridianTransitionCredibility/2.0 (asumadusarkodiesamuel@yahoo.com)",
+)
 
-# Copy of exact CIK/issuer registry aligned with Model 1 corporate universe
-ISSUERS: list[tuple[str, str, str, str, float, float]] = [
-    ("NEE", "NextEra Energy", "0000753308", "Utilities", 0.62, 0.78),
-    ("DUK", "Duke Energy", "0001326160", "Utilities", 0.45, 0.44),
-    ("SO", "Southern Company", "0000092122", "Utilities", 0.48, 0.39),
-    ("AEP", "American Electric Power", "0000004904", "Utilities", 0.51, 0.46),
-    ("ETR", "Entergy Corp", "0000065984", "Utilities", 0.42, 0.38),
-    ("XEL", "Xcel Energy", "0000072903", "Utilities", 0.58, 0.64),
-    ("EIX", "Edison International", "0000827052", "Utilities", 0.55, 0.61),
-    ("NGG", "National Grid", "0001004315", "Utilities", 0.64, 0.72),
-    ("IBE.MC", "Iberdrola", "0001164151", "Utilities", 0.68, 0.83),
-    ("ENEL.MI", "Enel SpA", "0001163975", "Utilities", 0.65, 0.79),
-    ("XOM", "ExxonMobil", "0000034088", "Energy Infrastructure", 0.72, 0.14),
-    ("CVX", "Chevron Corp", "0000093410", "Energy Infrastructure", 0.69, 0.16),
-    ("SHEL", "Shell plc", "0001306965", "Energy Infrastructure", 0.74, 0.27),
-    ("BP", "BP plc", "0000313807", "Energy Infrastructure", 0.79, 0.29),
-    ("TTE", "TotalEnergies", "0000879764", "Energy Infrastructure", 0.71, 0.36),
-    ("SLB", "SLB (Schlumberger)", "0000087347", "Energy Infrastructure", 0.56, 0.31),
-    ("LNG", "Cheniere Energy", "0000003570", "Energy Infrastructure", 0.39, 0.18),
-    ("WDS", "Woodside Energy", "0000844551", "Energy Infrastructure", 0.63, 0.21),
-    ("EQNR", "Equinor ASA", "0001140625", "Energy Infrastructure", 0.66, 0.42),
-    ("PBR", "Petrobras", "0001119639", "Energy Infrastructure", 0.52, 0.15),
-    ("MT", "ArcelorMittal", "0001243429", "Steel & Metals", 0.64, 0.32),
-    ("NUE", "Nucor Corp", "0000073309", "Steel & Metals", 0.44, 0.67),
-    ("CLF", "Cleveland-Cliffs", "0000764065", "Steel & Metals", 0.53, 0.34),
-    ("STLD", "Steel Dynamics", "0001022671", "Steel & Metals", 0.41, 0.62),
-    ("PKX", "POSCO Holdings", "0000889132", "Steel & Metals", 0.58, 0.28),
-    ("X", "U.S. Steel", "0001163302", "Steel & Metals", 0.49, 0.24),
-    ("VALE", "Vale S.A.", "0000917851", "Mining & Resources", 0.67, 0.33),
-    ("RIO", "Rio Tinto", "0000863064", "Mining & Resources", 0.61, 0.41),
-    ("BHP", "BHP Group", "0000811809", "Mining & Resources", 0.59, 0.44),
-    ("FCX", "Freeport-McMoRan", "0000831259", "Mining & Resources", 0.47, 0.58),
-    ("SCCO", "Southern Copper", "0001001838", "Mining & Resources", 0.38, 0.49),
-    ("ALB", "Albemarle Corp", "0000915913", "Mining & Resources", 0.63, 0.74),
-    ("SQM", "SQM S.A.", "0000909037", "Mining & Resources", 0.54, 0.68),
-    ("CX", "Cemex SAB", "0001076378", "Cement & Materials", 0.69, 0.29),
-    ("VMC", "Vulcan Materials", "0001396009", "Cement & Materials", 0.36, 0.37),
-    ("MLM", "Martin Marietta", "0000916076", "Cement & Materials", 0.34, 0.35),
-    ("TSM", "TSMC", "0001046179", "Semiconductors & Industrial", 0.57, 0.76),
-    ("INTC", "Intel Corp", "0000050863", "Semiconductors & Industrial", 0.61, 0.63),
-    ("TXN", "Texas Instruments", "0000097476", "Semiconductors & Industrial", 0.45, 0.54),
-    ("CAT", "Caterpillar Inc.", "0000018230", "Semiconductors & Industrial", 0.52, 0.48),
-]
+CLIMATE_KEYWORDS = re.compile(
+    r"\b(climate|carbon|co2|emissions?|ghg|greenhouse|net[- ]zero|decarboniz\w*|"
+    r"renewable|solar|wind|hydrogen|ccs|ccus|methane|transition\s+risk|"
+    r"scope\s+[123]|paris\s+agreement|sbti|tcfd|csrd|sustainability|clean\s+energy|"
+    r"electrif\w*|energy\s+transition|capex|capital\s+expenditure)\b",
+    re.IGNORECASE,
+)
+
+NON_CLIMATE_KEYWORDS = re.compile(
+    r"\b(cybersecurity|ransomware|data\s+breach|litigation|antitrust|"
+    r"intellectual\s+property|patent\s+infringement|interest\s+rate|foreign\s+exchange|"
+    r"labor\s+union|collective\s+bargaining|pandemic|supply\s+chain)\b",
+    re.IGNORECASE,
+)
+
+XBRL_TAGS: dict[str, list[tuple[str, str]]] = {
+    "capex": [
+        ("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"),
+        ("us-gaap", "PaymentsToAcquireProductiveAssets"),
+        ("us-gaap", "CapitalExpendituresIncurredButNotYetPaid"),
+        ("us-gaap", "AdditionsToPropertyPlantAndEquipment"),
+        ("ifrs-full", "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"),
+        ("ifrs-full", "AdditionsOtherThanThroughBusinessCombinationsPropertyPlantAndEquipment"),
+        ("ifrs-full", "AcquisitionsOfPropertyPlantAndEquipment"),
+    ],
+    "rd": [
+        ("us-gaap", "ResearchAndDevelopmentExpense"),
+        ("us-gaap", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"),
+        ("ifrs-full", "ResearchAndDevelopmentExpense"),
+    ],
+    "assets": [
+        ("us-gaap", "Assets"),
+        ("ifrs-full", "Assets"),
+    ],
+    "revenue": [
+        ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
+        ("us-gaap", "Revenues"),
+        ("us-gaap", "SalesRevenueNet"),
+        ("ifrs-full", "Revenue"),
+    ],
+    "ppe": [
+        ("us-gaap", "PropertyPlantAndEquipmentNet"),
+        ("ifrs-full", "PropertyPlantAndEquipment"),
+    ],
+    "lt_debt": [
+        ("us-gaap", "LongTermDebtNoncurrent"),
+        ("us-gaap", "LongTermDebt"),
+        ("ifrs-full", "NoncurrentPortionOfNoncurrentBorrowings"),
+    ],
+}
 
 
-def fetch_edgar_filing_count(cik: str, ticker: str, mode: str) -> tuple[int, float | None, str]:
-    EDGAR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = EDGAR_CACHE_DIR / f"{ticker.replace('.', '_')}.json"
-    if cache_path.exists():
-        js = json.loads(cache_path.read_text(encoding="utf-8"))
-        return int(js.get("n_filings", 12)), js.get("capex_to_assets"), "edgar_cached"
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sec_get(session: requests.Session, url: str, timeout: int = 25) -> requests.Response | None:
+    for attempt in range(4):
+        try:
+            resp = session.get(url, headers={"User-Agent": SEC_USER_AGENT}, timeout=timeout)
+            if resp.status_code == 200:
+                time.sleep(0.13)
+                return resp
+            if resp.status_code in (429, 500, 502, 503, 504):
+                time.sleep(0.6 * (2 ** attempt))
+                continue
+            return None
+        except requests.RequestException:
+            time.sleep(0.5 * (2 ** attempt))
+    return None
+
+
+def fetch_json_cached(
+    session: requests.Session, url: str, cache_path: Path, mode: str
+) -> tuple[dict[str, Any] | None, str]:
+    if mode != "live" and cache_path.exists():
+        return json.loads(cache_path.read_text(encoding="utf-8")), "cached"
     if mode == "offline":
-        return 12, None, "offline_fallback"
-    cik_pad = cik.zfill(10)
-    sub_url = f"https://data.sec.gov/submissions/CIK{cik_pad}.json"
-    xbrl_url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik_pad}.json"
-    try:
-        r = requests.get(sub_url, headers={"User-Agent": SEC_USER_AGENT}, timeout=12)
-        if r.status_code == 200:
-            recent = r.json().get("filings", {}).get("recent", {})
-            forms = recent.get("form", [])
-            n_f = sum(1 for f in forms if f in ("10-K", "10-Q", "20-F", "6-K", "8-K"))
-            capex_ratio: float | None = None
-            try:
-                rx = requests.get(xbrl_url, headers={"User-Agent": SEC_USER_AGENT}, timeout=12)
-                if rx.status_code == 200:
-                    us_gaap = rx.json().get("facts", {}).get("us-gaap", {})
-                    cap_items = us_gaap.get("PaymentsToAcquirePropertyPlantAndEquipment", {}).get("units", {}).get("USD", [])
-                    ass_items = us_gaap.get("Assets", {}).get("units", {}).get("USD", [])
-                    if cap_items and ass_items and float(ass_items[-1]["val"]) > 0:
-                        capex_ratio = round(min(0.35, max(0.005, float(cap_items[-1]["val"]) / float(ass_items[-1]["val"]))), 4)
-            except Exception:
-                pass
-            cache_path.write_text(json.dumps({"n_filings": n_f, "capex_to_assets": capex_ratio}), encoding="utf-8")
-            time.sleep(0.11)
-            return n_f, capex_ratio, "edgar_live"
-    except Exception:
-        pass
-    return 12, None, "offline_fallback"
+        if cache_path.exists():
+            return json.loads(cache_path.read_text(encoding="utf-8")), "cached"
+        return None, "missing_offline"
+    resp = sec_get(session, url)
+    if resp is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_bytes(resp.content)
+        return resp.json(), "live"
+    if cache_path.exists():
+        return json.loads(cache_path.read_text(encoding="utf-8")), "cached_fallback"
+    return None, "failed"
+
+
+def extract_annual_filings(submissions: dict[str, Any], min_date: str = "2019-01-01", max_date: str = "2026-06-30") -> list[dict[str, str]]:
+    recent = submissions.get("filings", {}).get("recent", {})
+    forms = recent.get("form", [])
+    accs = recent.get("accessionNumber", [])
+    fdates = recent.get("filingDate", [])
+    rdates = recent.get("reportDate", [])
+    docs = recent.get("primaryDocument", [])
+
+    rows: list[dict[str, str]] = []
+    seen_rdate: set[str] = set()
+    for form, acc, fdate, rdate, doc in zip(forms, accs, fdates, rdates, docs):
+        if form not in ("10-K", "20-F"):
+            continue
+        if not fdate or fdate < min_date or fdate > max_date:
+            continue
+        rkey = rdate or fdate[:4]
+        if rkey in seen_rdate:
+            continue
+        seen_rdate.add(rkey)
+        rows.append({
+            "form": form,
+            "accession_number": acc,
+            "filing_date": fdate,
+            "report_date": rdate or fdate,
+            "fiscal_year": int((rdate or fdate)[:4]),
+            "primary_document": doc,
+        })
+    rows.sort(key=lambda x: x["filing_date"])
+    return rows
+
+
+SCRIPT_STYLE_RE = re.compile(r"<(script|style|ix:header|ix:hidden)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+TAG_RE = re.compile(r"<[^>]+>")
+
+
+def parse_filing_climate_text(html_bytes: bytes) -> dict[str, Any]:
+    raw_html = html_bytes[:18_000_000].decode("utf-8", errors="ignore")
+    cleaned = SCRIPT_STYLE_RE.sub(" ", raw_html)
+    text_only = html_lib.unescape(TAG_RE.sub("\n", cleaned))
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in text_only.splitlines()]
+    paragraphs = [ln for ln in lines if len(ln) >= 60]
+    total_words = sum(len(p.split()) for p in paragraphs)
+
+    climate_paras: list[str] = []
+    non_climate_words = 0
+    for p in paragraphs:
+        if CLIMATE_KEYWORDS.search(p):
+            climate_paras.append(p)
+        elif NON_CLIMATE_KEYWORDS.search(p):
+            non_climate_words += len(p.split())
+
+    climate_text = "\n".join(climate_paras[:120])
+    climate_words = sum(len(p.split()) for p in climate_paras)
+    excerpt = " ".join(climate_paras[:3])[:1200] if climate_paras else ""
+
+    return {
+        "total_words": int(total_words),
+        "climate_words": int(climate_words),
+        "climate_para_count": len(climate_paras),
+        "non_climate_words": int(non_climate_words),
+        "climate_text": climate_text,
+        "excerpt": excerpt,
+    }
+
+
+def fetch_or_load_filing_text(
+    session: requests.Session,
+    cik: str,
+    ticker: str,
+    filing: dict[str, Any],
+    mode: str,
+) -> tuple[dict[str, Any], str]:
+    acc = filing["accession_number"]
+    acc_nodash = acc.replace("-", "")
+    safe_ticker = ticker.replace(".", "_")
+    cache_path = TEXT_CACHE_DIR / f"{safe_ticker}_{filing['fiscal_year']}_{acc_nodash}.json"
+    if mode != "live" and cache_path.exists():
+        return json.loads(cache_path.read_text(encoding="utf-8")), "cached"
+    if mode == "offline":
+        if cache_path.exists():
+            return json.loads(cache_path.read_text(encoding="utf-8")), "cached"
+        return {"total_words": 0, "climate_words": 0, "climate_para_count": 0, "non_climate_words": 0, "climate_text": "", "excerpt": ""}, "missing_offline"
+
+    doc = filing["primary_document"]
+    url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc_nodash}/{doc}"
+    resp = sec_get(session, url, timeout=30)
+    if resp is not None:
+        parsed = parse_filing_climate_text(resp.content)
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(parsed), encoding="utf-8")
+        return parsed, "live"
+    if cache_path.exists():
+        return json.loads(cache_path.read_text(encoding="utf-8")), "cached_fallback"
+    return {"total_words": 0, "climate_words": 0, "climate_para_count": 0, "non_climate_words": 0, "climate_text": "", "excerpt": ""}, "failed"
+
+
+def extract_xbrl_annual_series(xbrl: dict[str, Any] | None) -> dict[int, dict[str, float]]:
+    if not xbrl:
+        return {}
+    facts = xbrl.get("facts", {})
+    by_year: dict[int, dict[str, float]] = {}
+
+    for metric, tag_list in XBRL_TAGS.items():
+        is_flow = metric in ("capex", "rd", "revenue")
+        for taxonomy, tag in tag_list:
+            units = facts.get(taxonomy, {}).get(tag, {}).get("units", {})
+            items = None
+            for unit_key in ("USD", "EUR", "GBP", "BRL", "KRW", "TWD", "NOK"):
+                if unit_key in units:
+                    items = units[unit_key]
+                    break
+            if not items:
+                continue
+            for it in items:
+                form = it.get("form", "")
+                if form not in ("10-K", "20-F", "10-K/A", "20-F/A"):
+                    continue
+                end_s = it.get("end", "")
+                if not end_s or len(end_s) < 4:
+                    continue
+                yr = int(end_s[:4])
+                if yr < 2018 or yr > 2026:
+                    continue
+                if is_flow and it.get("start"):
+                    try:
+                        d0 = datetime.strptime(it["start"], "%Y-%m-%d")
+                        d1 = datetime.strptime(end_s, "%Y-%m-%d")
+                        days = (d1 - d0).days
+                        if days < 320 or days > 385:
+                            continue
+                    except ValueError:
+                        continue
+                val = it.get("val")
+                if val is None:
+                    continue
+                by_year.setdefault(yr, {})
+                if metric not in by_year[yr]:
+                    by_year[yr][metric] = float(val)
+            if any(metric in by_year.get(y, {}) for y in range(2019, 2026)):
+                break
+    return by_year
+
+
+def quarter_end_date(year: int, quarter: int) -> str:
+    month_day = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}[quarter]
+    return f"{year}-{month_day}"
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Model 3 Stage 01: SEC EDGAR Filing & CapEx Panel")
+    parser = argparse.ArgumentParser(description="Model 3 Stage 01a: Real SEC EDGAR 10-K/20-F & XBRL Panel")
     parser.add_argument("--mode", choices=["auto", "live", "offline"], default="auto")
     args = parser.parse_args()
 
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    rng = np.random.default_rng(int(cfg["random_seed"]))
-    rows: list[dict[str, Any]] = []
-    edgar_sources: dict[str, int] = {}
+    issuers = json.loads(UNIVERSE_PATH.read_text(encoding="utf-8"))
+    start_year = int(cfg["start_year"])
+    end_year = int(cfg["end_year"])
 
-    for idx, (ticker, name, cik, sector, talk_base, action_base) in enumerate(ISSUERS):
-        n_filings, xbrl_capex_ratio, src = fetch_edgar_filing_count(cik, ticker, args.mode)
-        edgar_sources[src] = edgar_sources.get(src, 0) + 1
-        # Blend XBRL empirical capital intensity adjustment when available
-        capex_adj = 0.0 if xbrl_capex_ratio is None else float(np.clip((xbrl_capex_ratio - 0.05) * 0.6, -0.06, 0.08))
+    session = requests.Session()
+    annual_rows: list[dict[str, Any]] = []
+    source_counts: dict[str, int] = {}
+    text_counts: dict[str, int] = {}
 
-        for yr in range(int(cfg["start_year"]), int(cfg["end_year"]) + 1):
+    for iss in issuers:
+        ticker = iss["ticker"]
+        cik = iss["cik"]
+        safe_t = ticker.replace(".", "_")
+
+        sub_url = f"https://data.sec.gov/submissions/CIK{cik}.json"
+        sub_json, sub_src = fetch_json_cached(session, sub_url, SUB_CACHE_DIR / f"{safe_t}.json", args.mode)
+        source_counts[sub_src] = source_counts.get(sub_src, 0) + 1
+
+        xbrl_url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+        xbrl_json, _ = fetch_json_cached(session, xbrl_url, XBRL_CACHE_DIR / f"{safe_t}.json", args.mode)
+        xbrl_by_yr = extract_xbrl_annual_series(xbrl_json)
+
+        filings = extract_annual_filings(sub_json) if sub_json else []
+        for f in filings:
+            txt_info, txt_src = fetch_or_load_filing_text(session, cik, ticker, f, args.mode)
+            text_counts[txt_src] = text_counts.get(txt_src, 0) + 1
+
+            fy = f["fiscal_year"]
+            fin = xbrl_by_yr.get(fy) or xbrl_by_yr.get(fy - 1) or {}
+            assets = fin.get("assets")
+            capex = fin.get("capex")
+            rd = fin.get("rd")
+            rev = fin.get("revenue")
+            ppe = fin.get("ppe")
+            lt_debt = fin.get("lt_debt")
+
+            capex_to_assets = (capex / assets) if (capex is not None and assets and assets > 0) else np.nan
+            rd_to_rev = (rd / rev) if (rd is not None and rev and rev > 0) else 0.0
+            leverage = (lt_debt / assets) if (lt_debt is not None and assets and assets > 0) else np.nan
+            log_assets = float(np.log(assets)) if (assets and assets > 0) else np.nan
+
+            annual_rows.append({
+                "issuer_idx": iss["issuer_idx"],
+                "ticker": ticker,
+                "company_name": iss["company_name"],
+                "cik": cik,
+                "sector": iss["sector"],
+                "jurisdiction": iss["jurisdiction"],
+                "csrd_wave": iss["csrd_wave"],
+                "delisted": bool(iss["delisted"]),
+                "delist_date": iss["delist_date"],
+                "delist_price": iss["delist_price"],
+                "form": f["form"],
+                "accession_number": f["accession_number"],
+                "filing_date": f["filing_date"],
+                "report_date": f["report_date"],
+                "fiscal_year": fy,
+                "total_words": txt_info["total_words"],
+                "climate_words": txt_info["climate_words"],
+                "climate_para_count": txt_info["climate_para_count"],
+                "non_climate_words": txt_info["non_climate_words"],
+                "climate_text": txt_info["climate_text"],
+                "excerpt": txt_info["excerpt"],
+                "assets": assets,
+                "capex": capex,
+                "rd": rd,
+                "revenue": rev,
+                "ppe": ppe,
+                "lt_debt": lt_debt,
+                "capex_to_assets": capex_to_assets,
+                "rd_to_rev": rd_to_rev,
+                "leverage": leverage,
+                "log_assets": log_assets,
+                "n_filings_total": len(filings),
+            })
+
+    ann_df = pd.DataFrame(annual_rows)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    ann_path = DATA_DIR / "edgar_filings_annual.parquet"
+    ann_df.to_parquet(ann_path, index=False)
+
+    # Expand strictly point-in-time to issuer-quarter panel (each quarter sees latest filing_date <= quarter_end)
+    q_rows: list[dict[str, Any]] = []
+    for iss in issuers:
+        sub_ann = ann_df[ann_df["ticker"] == iss["ticker"]].sort_values("filing_date")
+        if sub_ann.empty:
+            continue
+        for yr in range(start_year, end_year + 1):
             for qtr in range(1, 5):
-                t_trend = 0.03 * (yr - 2019)
-                talk_intensity = float(np.clip(talk_base + t_trend + rng.normal(0, 0.08), 0.05, 0.99))
-                green_capex_share = float(np.clip(action_base + capex_adj + 0.015 * (yr - 2019) + rng.normal(0, 0.06), 0.02, 0.98))
-                patent_intensity = float(np.clip(green_capex_share * 0.8 + rng.normal(0, 0.1), 0.01, 0.95))
-                emissions_chg_pct = float(rng.normal(2.5 - 6.0 * green_capex_share, 2.2))
-
-                rows.append({
-                    "issuer_idx": idx + 1,
-                    "ticker": ticker,
-                    "company_name": name,
-                    "cik": cik,
-                    "sector": sector,
+                q_end = quarter_end_date(yr, qtr)
+                if iss["delisted"] and iss["delist_date"] and q_end > iss["delist_date"]:
+                    # Allow final quarter containing delist_date, stop afterwards
+                    prev_q_end = quarter_end_date(yr if qtr > 1 else yr - 1, qtr - 1 if qtr > 1 else 4)
+                    if prev_q_end >= iss["delist_date"]:
+                        continue
+                avail = sub_ann[sub_ann["filing_date"] <= q_end]
+                if avail.empty:
+                    continue
+                latest = avail.iloc[-1]
+                q_rows.append({
+                    "issuer_idx": iss["issuer_idx"],
+                    "ticker": iss["ticker"],
+                    "company_name": iss["company_name"],
+                    "cik": iss["cik"],
+                    "sector": iss["sector"],
+                    "jurisdiction": iss["jurisdiction"],
+                    "csrd_wave": iss["csrd_wave"],
+                    "delisted": bool(iss["delisted"]),
+                    "delist_date": iss["delist_date"],
                     "year": yr,
                     "quarter": qtr,
                     "yq_num": yr * 10 + qtr,
-                    "edgar_filing_count": n_filings,
-                    "talk_rhetoric_score": round(talk_intensity, 4),
-                    "green_capex_share": round(green_capex_share, 4),
-                    "clean_patent_share": round(patent_intensity, 4),
-                    "emissions_intensity_chg_pct": round(emissions_chg_pct, 3),
+                    "quarter_end": q_end,
+                    "filing_date": latest["filing_date"],
+                    "fiscal_year": int(latest["fiscal_year"]),
+                    "accession_number": latest["accession_number"],
+                    "form": latest["form"],
+                    "n_filings_total": int(latest["n_filings_total"]),
+                    "total_words": int(latest["total_words"]),
+                    "climate_words": int(latest["climate_words"]),
+                    "climate_para_count": int(latest["climate_para_count"]),
+                    "non_climate_words": int(latest["non_climate_words"]),
+                    "capex_to_assets": float(latest["capex_to_assets"]) if pd.notna(latest["capex_to_assets"]) else np.nan,
+                    "rd_to_rev": float(latest["rd_to_rev"]) if pd.notna(latest["rd_to_rev"]) else 0.0,
+                    "leverage": float(latest["leverage"]) if pd.notna(latest["leverage"]) else np.nan,
+                    "log_assets": float(latest["log_assets"]) if pd.notna(latest["log_assets"]) else np.nan,
+                    "revenue": float(latest["revenue"]) if pd.notna(latest["revenue"]) else np.nan,
+                    "ppe": float(latest["ppe"]) if pd.notna(latest["ppe"]) else np.nan,
                 })
 
-    df = pd.DataFrame(rows)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = DATA_DIR / "edgar_corporate_panel.parquet"
-    df.to_parquet(out_path, index=False)
-    (OUTPUT_DIR / "stage01_provenance.json").write_text(
-        json.dumps({"n_issuers": len(ISSUERS), "n_rows": len(df), "edgar_sources": edgar_sources}, indent=2),
-        encoding="utf-8",
+    q_df = pd.DataFrame(q_rows)
+    panel_path = DATA_DIR / "edgar_corporate_panel.parquet"
+    q_df.to_parquet(panel_path, index=False)
+
+    capex_cov = float(q_df["capex_to_assets"].notna().mean()) if len(q_df) else 0.0
+    prov = {
+        "generated_at": pd.Timestamp.utcnow().isoformat(),
+        "mode": args.mode,
+        "n_issuers_universe": len(issuers),
+        "n_issuers_with_filings": int(q_df["ticker"].nunique()) if len(q_df) else 0,
+        "n_annual_filings": int(len(ann_df)),
+        "n_panel_rows": int(len(q_df)),
+        "capex_coverage_share": round(capex_cov, 4),
+        "submissions_sources": source_counts,
+        "text_sources": text_counts,
+        "sha256_annual_parquet": sha256_file(ann_path),
+        "sha256_panel_parquet": sha256_file(panel_path),
+    }
+    (OUTPUT_DIR / "stage01_provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
+    print(
+        f"[Model 3 Stage 01a] Filings: {len(ann_df):,} | Panel rows: {len(q_df):,} "
+        f"({prov['n_issuers_with_filings']} firms) | CapEx cov: {capex_cov:.1%}"
     )
-    print(f"[Model 3 Stage 01] Wrote {len(df):,} issuer-quarter rows ({len(ISSUERS)} firms) -> {out_path} | EDGAR: {edgar_sources}")
 
 
 if __name__ == "__main__":
