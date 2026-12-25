@@ -28,6 +28,6 @@ npm run dev
 
 ## Author & Citation
 
-- **Corresponding Author:** Samuel Asumadu Sarkodie (`Independent Researcher`)
+- **Corresponding Author:** Samuel Asumadu Sarkodie (`El99Link Research and Technologies LTD, Kumasi, Ghana`)
 - **Email:** [asumadusarkodiesamuel@yahoo.com](mailto:asumadusarkodiesamuel@yahoo.com)
 - **ORCID:** [https://orcid.org/0000-0001-5035-5983](https://orcid.org/0000-0001-5035-5983)

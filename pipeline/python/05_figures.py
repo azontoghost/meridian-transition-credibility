@@ -325,7 +325,7 @@ def main() -> None:
         "author": {
             "name": "Samuel Asumadu Sarkodie",
             "role": "Corresponding Author",
-            "affiliation": "Independent Researcher",
+            "affiliation": "El99Link Research and Technologies LTD, Kumasi, Ghana",
             "email": "asumadusarkodiesamuel@yahoo.com",
             "orcid": "0000-0001-5035-5983",
         },

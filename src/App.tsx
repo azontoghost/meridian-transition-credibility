@@ -297,7 +297,7 @@ export default function App() {
             Talk–Action Gaps in Corporate Decarbonization &amp; Left-Tail Crash Risk
           </h1>
           <div style={{ fontSize: 13, color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-            <span>Samuel Asumadu Sarkodie · Independent Researcher</span>
+            <span>Samuel Asumadu Sarkodie · El99Link Research and Technologies LTD, Kumasi, Ghana</span>
             <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: 'var(--blue)' }}>
               asumadusarkodiesamuel@yahoo.com
             </a>
