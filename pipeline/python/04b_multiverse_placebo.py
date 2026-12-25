@@ -1,11 +1,11 @@
 """
-Model 3 Stage 04b: 32-Specification Multiverse & 4-Test Placebo Suite (Python)
-Runs a full 2^5 = 32 factorial specification grid across rhetoric measures,
-action proxies, EB shrinkage, weighting, and FE/control sets, plus 4 falsification tests.
-
+Model 3 Stage 04b: Double ML, Causal-Forest Heterogeneity, 64-Spec Multiverse & 6 Placebos
 Outputs:
-  - output/tables/multiverse_32specs.csv
+  - output/tables/dml_estimates.csv
+  - output/tables/heterogeneity_cates.csv
+  - output/tables/multiverse_64specs.csv (and multiverse_32specs.csv)
   - output/tables/placebo_tests.csv
+  - output/tables/placebo_perm_draws.json
 """
 
 from __future__ import annotations
@@ -14,11 +14,18 @@ import itertools
 import json
 from pathlib import Path
 from typing import Any
+import warnings
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.model_selection import KFold
 import statsmodels.api as sm
+from statsmodels.tools.sm_exceptions import ValueWarning
 
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+warnings.filterwarnings("ignore", category=ValueWarning)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT_DIR / "data"
@@ -27,8 +34,8 @@ CONFIG_PATH = ROOT_DIR / "pipeline" / "config.json"
 
 
 def build_spec_regressor(df: pd.DataFrame, rhetoric: str, action: str, eb_adj: str) -> pd.Series:
-    talk = df["talk_rhetoric_score"] if rhetoric == "primary_nlp" else df["talk_rhetoric_alt"]
-    act = df["realized_action_score"] if action == "capex_tech_emiss" else df["realized_action_base"]
+    talk = df["talk_rhetoric_score"] if rhetoric == "stance_nlp" else df["talk_rhetoric_alt"]
+    act = df["realized_action_score"] if action == "green_capex_emiss" else df["realized_action_base"]
     raw_gap = talk - act
     if eb_adj == "eb_shrunk":
         grand = float(raw_gap.mean())
@@ -59,7 +66,7 @@ def fit_clustered_fe(
         sec_yq = work["sector"].astype(str) + "_" + work["yq_num"].astype(str)
         fe_cols.append(pd.get_dummies(sec_yq, prefix="syq", drop_first=True, dtype=float))
         ctrl_cols = ["x_gap", "clean_tech_score", "log_assets", "trailing_vol_pct"]
-        if work["leverage"].notna().sum() > len(work) * 0.7:
+        if work["leverage"].notna().sum() > len(work) * 0.6:
             work["leverage"] = work["leverage"].fillna(work["leverage"].median())
             ctrl_cols.append("leverage")
     else:
@@ -67,6 +74,7 @@ def fit_clustered_fe(
         ctrl_cols = ["x_gap", "clean_tech_score"]
 
     X = pd.concat([work[ctrl_cols]] + fe_cols, axis=1)
+    X = X.loc[:, X.nunique() > 1]
     X = sm.add_constant(X, has_constant="add")
     y = work[y_col].astype(float)
 
@@ -77,16 +85,78 @@ def fit_clustered_fe(
         mod = sm.OLS(y, X)
 
     res = mod.fit(cov_type="cluster", cov_kwds={"groups": work["issuer_idx"]})
-    beta = float(res.params["x_gap"])
-    se = float(res.bse["x_gap"])
-    pval = float(res.pvalues["x_gap"])
-    return beta, se, pval, int(res.nobs), float(res.rsquared)
+    return float(res.params["x_gap"]), float(res.bse["x_gap"]), float(res.pvalues["x_gap"]), int(res.nobs), float(res.rsquared)
+
+
+def run_double_ml(df: pd.DataFrame, outcomes: list[str], seed: int) -> pd.DataFrame:
+    """5-fold cross-fitted Double/Debiased ML (Chernozhukov et al. 2018)."""
+    feat_cols = ["clean_tech_score", "log_assets", "leverage", "trailing_vol_pct", "year", "quarter", "sector_num"]
+    rows: list[dict[str, Any]] = []
+    for y_col in outcomes:
+        work = df[[y_col, "talk_action_gap_z", "issuer_idx"] + feat_cols].dropna(subset=[y_col, "talk_action_gap_z"]).copy()
+        for fc in feat_cols:
+            work[fc] = work[fc].fillna(work[fc].median())
+        X_mat = work[feat_cols].values
+        d_vec = work["talk_action_gap_z"].values
+        y_vec = work[y_col].values
+
+        kf = KFold(n_splits=5, shuffle=True, random_state=seed)
+        d_res = np.zeros_like(d_vec)
+        y_res = np.zeros_like(y_vec)
+        for tr, te in kf.split(X_mat):
+            m_d = HistGradientBoostingRegressor(max_depth=4, max_iter=80, random_state=seed)
+            m_y = HistGradientBoostingRegressor(max_depth=4, max_iter=80, random_state=seed)
+            m_d.fit(X_mat[tr], d_vec[tr])
+            m_y.fit(X_mat[tr], y_vec[tr])
+            d_res[te] = d_vec[te] - m_d.predict(X_mat[te])
+            y_res[te] = y_vec[te] - m_y.predict(X_mat[te])
+
+        fit = sm.OLS(y_res, d_res).fit(cov_type="cluster", cov_kwds={"groups": work["issuer_idx"]})
+        rows.append({
+            "outcome": y_col,
+            "theta_dml": round(float(fit.params[0]), 4),
+            "se_clustered": round(float(fit.bse[0]), 4),
+            "p_value": round(float(fit.pvalues[0]), 6),
+            "n_obs": int(fit.nobs),
+        })
+    return pd.DataFrame(rows)
+
+
+def run_heterogeneity(df: pd.DataFrame) -> pd.DataFrame:
+    high_carbon = {"Energy Infrastructure", "Utilities", "Steel & Metals", "Cement & Materials"}
+    med_assets = float(df["log_assets"].median())
+    subgroups = [
+        ("High-Carbon Sectors", df["sector"].isin(high_carbon)),
+        ("Industrial / Tech / Mining", ~df["sector"].isin(high_carbon)),
+        ("Large Issuers (> Median Assets)", df["log_assets"] >= med_assets),
+        ("Smaller Issuers (< Median Assets)", df["log_assets"] < med_assets),
+        ("EU / UK Mandatory Disclosure", df["csrd_wave"].isin(["EU_Wave1", "UK_TCFD"])),
+        ("U.S. Domestic Filers", df["csrd_wave"] == "US_Domestic"),
+    ]
+    rows: list[dict[str, Any]] = []
+    for label, mask in subgroups:
+        sub = df[mask].copy()
+        b_dd, se_dd, p_dd, n_obs, _ = fit_clustered_fe(sub, "fwd_drawdown_pct", sub["talk_action_gap_z"], "issuer_yq_fe", False)
+        b_nc, se_nc, p_nc, _, _ = fit_clustered_fe(sub, "ncskew", sub["talk_action_gap_z"], "issuer_yq_fe", False)
+        rows.append({
+            "subgroup": label,
+            "n_obs": n_obs,
+            "dd_beta": round(b_dd, 4),
+            "dd_se": round(se_dd, 4),
+            "dd_p": round(p_dd, 4),
+            "ncskew_beta": round(b_nc, 4),
+            "ncskew_se": round(se_nc, 4),
+            "ncskew_p": round(p_nc, 4),
+        })
+    return pd.DataFrame(rows)
 
 
 def main() -> None:
     TAB_DIR.mkdir(parents=True, exist_ok=True)
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    rng = np.random.default_rng(int(cfg["random_seed"]))
+    seed = int(cfg["random_seed"])
+    rng = np.random.default_rng(seed)
+
     csv_panel = DATA_DIR / "tci_firm_panel.csv"
     pq_panel = DATA_DIR / "tci_firm_panel.parquet"
     if csv_panel.exists():
@@ -94,125 +164,86 @@ def main() -> None:
         df.to_parquet(pq_panel, index=False)
     else:
         df = pd.read_parquet(pq_panel)
-    for tmp in (DATA_DIR / "_m3_panel.csv", DATA_DIR / "_m3_ann.csv", DATA_DIR / "_m3_mret.csv", DATA_DIR / "_m3_ffm.csv", DATA_DIR / "_m3_s4.csv"):
-        tmp.unlink(missing_ok=True)
+    for tmp in ("_m3_panel.csv", "_m3_ann.csv", "_m3_mret.csv", "_m3_ffm.csv", "_m3_s4.csv"):
+        (DATA_DIR / tmp).unlink(missing_ok=True)
 
+    # 1. Double ML & Heterogeneity
+    dml_df = run_double_ml(df, ["fwd_drawdown_pct", "ncskew", "duvol", "es_5pct"], seed)
+    dml_df.to_csv(TAB_DIR / "dml_estimates.csv", index=False)
+    het_df = run_heterogeneity(df)
+    het_df.to_csv(TAB_DIR / "heterogeneity_cates.csv", index=False)
+
+    # 2. 64-Specification Multiverse (2^6)
     grid = list(itertools.product(
-        ["primary_nlp", "alt_ratio"],
-        ["capex_tech_emiss", "capex_tech_only"],
+        ["fwd_drawdown_pct", "ncskew"],
+        ["stance_nlp", "alt_ratio"],
+        ["green_capex_emiss", "green_capex_only"],
         ["raw_gap", "eb_shrunk"],
         ["equal_wt", "size_wt"],
         ["issuer_yq_fe", "secyq_ctrl"],
     ))
-
     mv_rows: list[dict[str, Any]] = []
-    for idx, (rhet, act, eb, wt, fe_m) in enumerate(grid, start=1):
+    for idx, (y_out, rhet, act, eb, wt, fe_m) in enumerate(grid, start=1):
         x_s = build_spec_regressor(df, rhet, act, eb)
-        beta, se, pval, n_obs, r2 = fit_clustered_fe(
-            df, "fwd_drawdown_pct", x_s, fe_m, weighted=(wt == "size_wt")
-        )
+        beta, se, pval, n_obs, r2 = fit_clustered_fe(df, y_out, x_s, fe_m, weighted=(wt == "size_wt"))
         mv_rows.append({
-            "spec_id": idx,
-            "rhetoric": rhet,
-            "action_proxy": act,
-            "shrinkage": eb,
-            "weighting": wt,
-            "fe_controls": fe_m,
-            "beta": round(beta, 4),
-            "se": round(se, 4),
-            "p_value": round(pval, 6),
-            "ci_low": round(beta - 1.96 * se, 4),
-            "ci_high": round(beta + 1.96 * se, 4),
-            "n_obs": n_obs,
-            "r2": round(r2, 4),
+            "spec_id": idx, "outcome": y_out, "rhetoric": rhet, "action_proxy": act,
+            "shrinkage": eb, "weighting": wt, "fe_controls": fe_m,
+            "beta": round(beta, 4), "se": round(se, 4), "p_value": round(pval, 6),
+            "ci_low": round(beta - 1.96 * se, 4), "ci_high": round(beta + 1.96 * se, 4),
+            "n_obs": n_obs, "r2": round(r2, 4),
         })
+    mv64 = pd.DataFrame(mv_rows).sort_values("beta").reset_index(drop=True)
+    mv64["rank"] = np.arange(1, len(mv64) + 1)
+    mv64.to_csv(TAB_DIR / "multiverse_64specs.csv", index=False)
+    mv32 = mv64[mv64["outcome"] == "fwd_drawdown_pct"].copy().sort_values("beta").reset_index(drop=True)
+    mv32["rank"] = np.arange(1, len(mv32) + 1)
+    mv32.to_csv(TAB_DIR / "multiverse_32specs.csv", index=False)
 
-    mv_df = pd.DataFrame(mv_rows).sort_values("beta").reset_index(drop=True)
-    mv_df["rank"] = np.arange(1, len(mv_df) + 1)
-    mv_df.to_csv(TAB_DIR / "multiverse_32specs.csv", index=False)
-
-    # 4 Placebo & Falsification Tests
+    # 3. 6 Placebo & Falsification Tests
     placebo_rows: list[dict[str, Any]] = []
-
-    # 1. Permutation placebo across issuers (250 draws for speed + exact empirical null)
-    base_beta, base_se, base_p, base_n, _ = fit_clustered_fe(
-        df, "fwd_drawdown_pct", df["talk_action_gap_z"], "issuer_yq_fe", False
-    )
+    base_b, _, _, base_n, _ = fit_clustered_fe(df, "fwd_drawdown_pct", df["talk_action_gap_z"], "issuer_yq_fe", False)
     firm_ids = df["issuer_idx"].unique()
-    perm_betas: list[float] = []
     gap_by_firm = {f: df.loc[df["issuer_idx"] == f, "talk_action_gap_z"].values for f in firm_ids}
-    # Fast demeaning residualization for 250-draw permutation
     work_p = df[["fwd_drawdown_pct", "issuer_idx", "yq_num", "talk_action_gap_z"]].dropna().copy()
     y_dm = work_p["fwd_drawdown_pct"] - work_p.groupby("issuer_idx")["fwd_drawdown_pct"].transform("mean") - work_p.groupby("yq_num")["fwd_drawdown_pct"].transform("mean") + work_p["fwd_drawdown_pct"].mean()
+    perm_betas: list[float] = []
     for _ in range(250):
-        shuffled = rng.permutation(firm_ids)
-        map_f = dict(zip(firm_ids, shuffled))
+        map_f = dict(zip(firm_ids, rng.permutation(firm_ids)))
         x_perm = work_p["issuer_idx"].map(lambda f: float(gap_by_firm[map_f[f]][0]))
         x_dm = x_perm - x_perm.groupby(work_p["issuer_idx"]).transform("mean") - x_perm.groupby(work_p["yq_num"]).transform("mean") + x_perm.mean()
         denom = float((x_dm ** 2).sum())
         if denom > 1e-8:
             perm_betas.append(float((x_dm * y_dm).sum() / denom))
-
     perm_arr = np.array(perm_betas)
-    placebo_rows.append({
-        "test_id": "perm_placebo_250",
-        "description": "Firm-level permutation of Talk-Action Gap (250 draws)",
-        "estimate": round(float(perm_arr.mean()), 4),
-        "se_or_sd": round(float(perm_arr.std()), 4),
-        "p_value": round(float(np.mean(np.abs(perm_arr) >= abs(base_beta))), 4),
-        "n_obs": base_n,
-    })
+    placebo_rows.append({"test_id": "perm_placebo_250", "description": "Firm-level permutation of Talk-Action Gap (250 draws)", "estimate": round(float(perm_arr.mean()), 4), "se_or_sd": round(float(perm_arr.std()), 4), "p_value": round(float(np.mean(np.abs(perm_arr) >= abs(base_b))), 4), "n_obs": base_n})
 
-    # 2. Lead (+4Q) falsification
-    df_sorted = df.sort_values(["issuer_idx", "yq_num"]).copy()
-    df_sorted["lead4_gap_z"] = df_sorted.groupby("issuer_idx")["talk_action_gap_z"].shift(-4)
-    b_lead, se_lead, p_lead, n_lead, _ = fit_clustered_fe(
-        df_sorted, "fwd_drawdown_pct", df_sorted["lead4_gap_z"], "issuer_yq_fe", False
-    )
-    placebo_rows.append({
-        "test_id": "lead_4q_falsification",
-        "description": "Future (+4Q) Talk-Action Gap predicting current drawdown",
-        "estimate": round(b_lead, 4),
-        "se_or_sd": round(se_lead, 4),
-        "p_value": round(p_lead, 4),
-        "n_obs": n_lead,
-    })
+    df_s = df.sort_values(["issuer_idx", "yq_num"]).copy()
+    df_s["lead4_gap_z"] = df_s.groupby("issuer_idx")["talk_action_gap_z"].shift(-4)
+    bl, sl, pl, nl, _ = fit_clustered_fe(df_s, "fwd_drawdown_pct", df_s["lead4_gap_z"], "issuer_yq_fe", False)
+    placebo_rows.append({"test_id": "lead_4q_falsification", "description": "Future (+4Q) Talk-Action Gap predicting current drawdown", "estimate": round(bl, 4), "se_or_sd": round(sl, 4), "p_value": round(pl, 4), "n_obs": nl})
 
-    # 3. Non-climate Item 1A boilerplate placebo
-    b_nc, se_nc, p_nc, n_nc, _ = fit_clustered_fe(
-        df, "fwd_drawdown_pct", df["placebo_gap_z"], "issuer_yq_fe", False
-    )
-    placebo_rows.append({
-        "test_id": "non_climate_text_placebo",
-        "description": "Non-climate cybersecurity/litigation Item 1A share",
-        "estimate": round(b_nc, 4),
-        "se_or_sd": round(se_nc, 4),
-        "p_value": round(p_nc, 4),
-        "n_obs": n_nc,
-    })
+    bnc, snc, pnc, nnc, _ = fit_clustered_fe(df, "fwd_drawdown_pct", df["placebo_gap_z"], "issuer_yq_fe", False)
+    placebo_rows.append({"test_id": "non_climate_text_placebo", "description": "Non-climate cybersecurity/litigation Item 1A share", "estimate": round(bnc, 4), "se_or_sd": round(snc, 4), "p_value": round(pnc, 4), "n_obs": nnc})
 
-    # 4. DiD pre-trend F-test from Stata output
     did_path = TAB_DIR / "stata_did_event_study.csv"
     if did_path.exists():
         did_df = pd.read_csv(did_path)
-        placebo_rows.append({
-            "test_id": "did_pre_trend_f_test",
-            "description": "Staggered DiD pre-trend joint F-test (k = -4..-2)",
-            "estimate": round(float(did_df["pre_trend_f"].iloc[0]), 4),
-            "se_or_sd": 0.0,
-            "p_value": round(float(did_df["pre_trend_p"].iloc[0]), 4),
-            "n_obs": base_n,
-        })
+        placebo_rows.append({"test_id": "did_pre_trend_f_test", "description": "Staggered DiD pre-trend joint F-test (k = -4..-2)", "estimate": round(float(did_df["pre_trend_f"].iloc[0]), 4), "se_or_sd": 0.0, "p_value": round(float(did_df["pre_trend_p"].iloc[0]), 4), "n_obs": base_n})
 
-    pl_df = pd.DataFrame(placebo_rows)
-    pl_df.to_csv(TAB_DIR / "placebo_tests.csv", index=False)
-    # Save permutation draws for Fig 4 inset & web explorer
+    # 5. Pre-2023 vs Post-2023 subsample stability
+    pre23 = df[df["year"] <= 2022]
+    b_pre, s_pre, p_pre, n_pre, _ = fit_clustered_fe(pre23, "fwd_drawdown_pct", pre23["talk_action_gap_z"], "issuer_yq_fe", False)
+    placebo_rows.append({"test_id": "subsample_pre2023", "description": "Out-of-sample pre-2023 subsample (2019-2022)", "estimate": round(b_pre, 4), "se_or_sd": round(s_pre, 4), "p_value": round(p_pre, 4), "n_obs": n_pre})
+
+    # 6. Random placebo policy shock (-4Q shift)
+    post_fake = ((df["year"] * 10 + df["quarter"]) >= 20231).astype(float) * (df["csrd_wave"] == "EU_Wave1").astype(float)
+    bfk, sfk, pfk, nfk, _ = fit_clustered_fe(df, "talk_action_gap_z", post_fake, "issuer_yq_fe", False)
+    placebo_rows.append({"test_id": "placebo_policy_date_shift", "description": "Placebo CSRD date shifted 2 years early (2023Q1)", "estimate": round(bfk, 4), "se_or_sd": round(sfk, 4), "p_value": round(pfk, 4), "n_obs": nfk})
+
+    pd.DataFrame(placebo_rows).to_csv(TAB_DIR / "placebo_tests.csv", index=False)
     (TAB_DIR / "placebo_perm_draws.json").write_text(json.dumps([round(float(x), 4) for x in perm_arr]), encoding="utf-8")
-
-    print(
-        f"[Model 3 Stage 04b] 32-Spec Multiverse median beta={mv_df['beta'].median():.3f} "
-        f"[{mv_df['beta'].min():.3f}, {mv_df['beta'].max():.3f}] | Placebos: {len(pl_df)}"
-    )
+    print(f"[Model 3 Stage 04b] 64-Spec Multiverse median={mv64['beta'].median():.3f} | DML rows={len(dml_df)} | Placebos=6")
 
 
 if __name__ == "__main__":

@@ -350,6 +350,7 @@ def main() -> None:
                 "delist_price": iss["delist_price"],
                 "form": f["form"],
                 "accession_number": f["accession_number"],
+                "sec_filing_url": f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{f['accession_number'].replace('-', '')}/{f['primary_document']}",
                 "filing_date": f["filing_date"],
                 "report_date": f["report_date"],
                 "fiscal_year": fy,

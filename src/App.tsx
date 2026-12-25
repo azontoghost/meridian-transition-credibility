@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -17,42 +17,119 @@ import {
 } from 'recharts';
 import {
   Activity,
+  Award,
   BarChart3,
   BookOpen,
+  CheckCircle2,
   Copy,
+  Download,
+  ExternalLink,
   FileText,
+  GitCompare,
   Layers,
+  Moon,
+  Play,
   Search,
   ShieldCheck,
+  Sliders,
+  Sun,
   TrendingUp,
   Upload,
 } from 'lucide-react';
 import type { IssuerRank, TciBundle } from './types';
+import { exportCompanyScorecardPng, exportCsvRows } from './utils/scorecard';
 
-type TabId = 'overview' | 'issuers' | 'events' | 'portfolios' | 'multiverse' | 'methodology';
+type TabId = 'overview' | 'issuers' | 'events' | 'portfolios' | 'multiverse' | 'methodology' | 'audit';
 
 const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: 'Overview & Frontier' },
-  { id: 'issuers', label: 'Issuer Evidence' },
+  { id: 'overview', label: 'Overview & Leaders' },
+  { id: 'issuers', label: 'Issuer Evidence & Compare' },
   { id: 'events', label: 'Event Studies & DiD' },
   { id: 'portfolios', label: 'Factor Portfolios' },
-  { id: 'multiverse', label: '32-Spec Multiverse' },
-  { id: 'methodology', label: 'Methodology & Citation' },
+  { id: 'multiverse', label: '64-Spec Multiverse & DML' },
+  { id: 'methodology', label: 'Referee Audit & Citation' },
+  { id: 'audit', label: 'Human Audit Lab' },
 ];
+
+const POLICY_SHOCKS = [
+  { day: 0, date: '2024-03-06', label: 'SEC Climate Rule Adopted (3–2)' },
+  { day: 19, date: '2024-04-04', label: 'SEC Voluntarily Stays Rule' },
+  { day: 35, date: '2025-03-27', label: 'SEC Withdraws Legal Defense' },
+  { day: 45, date: '2025-04-14', label: 'EU CSRD Stop-the-Clock' },
+  { day: 58, date: '2026-05-29', label: 'SEC Proposes Full Rescission' },
+];
+
+function highlightClimateText(text: string) {
+  const tokens = text.split(/(\b(?:net[- ]zero|aspir\w*|commit\w*|pledg\w*|carbon[- ]neutral|\$\s*\d+(?:\.\d+)?\s*(?:million|billion)|renewable|solar|wind|hydrogen|capex|capital\s+expenditure|electrif\w*)\b)/gi);
+  return tokens.map((part, idx) => {
+    if (/^(net[- ]zero|aspir|commit|pledg|carbon[- ]neutral)/i.test(part)) {
+      return (
+        <span key={idx} className="tci-highlight-asp">
+          {part}
+        </span>
+      );
+    }
+    if (/^(\$|renewable|solar|wind|hydrogen|capex|capital\s+expenditure|electrif)/i.test(part)) {
+      return (
+        <span key={idx} className="tci-highlight-act">
+          {part}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function MiniSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return <span style={{ color: 'var(--muted)' }}>--</span>;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(0.01, max - min);
+  const pts = values
+    .map((v, i) => `${(i / (values.length - 1)) * 56},${20 - ((v - min) / span) * 16}`)
+    .join(' ');
+  const trendUp = values[values.length - 1] >= values[0];
+  return (
+    <svg width={58} height={22} aria-hidden="true">
+      <polyline fill="none" stroke={trendUp ? '#0f766e' : '#9f1d35'} strokeWidth="1.6" points={pts} />
+    </svg>
+  );
+}
 
 export default function App() {
   const [bundle, setBundle] = useState<TciBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [showStory, setShowStory] = useState<boolean>(true);
+  const [refereeMode, setRefereeMode] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [sectorFilter, setSectorFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [compareTickers, setCompareTickers] = useState<string[]>([]);
   const [costBps, setCostBps] = useState<number>(25);
   const [mvFilter, setMvFilter] = useState<string>('ALL');
+  const [shockDay, setShockDay] = useState<number>(60);
+  const [wTalk, setWTalk] = useState<number>(50);
+  const [wAction, setWAction] = useState<number>(50);
+  const [auditRatings, setAuditRatings] = useState<Record<string, number>>({});
+  const [auditIdx, setAuditIdx] = useState<number>(0);
   const [copiedBib, setCopiedBib] = useState<boolean>(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tParam = params.get('tab') as TabId | null;
+    const iParam = params.get('issuer');
+    const cParam = params.get('compare');
+    if (tParam && TABS.some((t) => t.id === tParam)) setActiveTab(tParam);
+    if (cParam) setCompareTickers(cParam.split(',').slice(0, 4));
+
     const base = import.meta.env.BASE_URL || './';
     fetch(`${base}data/tci_bundle.json`)
       .then((r) => {
@@ -61,7 +138,9 @@ export default function App() {
       })
       .then((d: TciBundle) => {
         setBundle(d);
-        if (d.rTciSummary.issuer_ranking.length > 0) {
+        if (iParam && d.rTciSummary.issuer_ranking.some((r) => r.ticker === iParam)) {
+          setSelectedTicker(iParam);
+        } else if (d.rTciSummary.issuer_ranking.length > 0) {
           setSelectedTicker(d.rTciSummary.issuer_ranking[0].ticker);
         }
         setLoading(false);
@@ -70,6 +149,25 @@ export default function App() {
         setLoadError(err instanceof Error ? err.message : 'Unable to load summary bundle');
         setLoading(false);
       });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setActiveTab('issuers');
+        setTimeout(() => searchRef.current?.focus(), 50);
+      } else if (e.key >= '1' && e.key <= '7') {
+        const t = TABS[Number(e.key) - 1];
+        if (t) setActiveTab(t.id);
+      } else if (e.key === 'Escape') {
+        setCompareTickers([]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const handleUploadBundle = (e: ChangeEvent<HTMLInputElement>) => {
@@ -90,14 +188,25 @@ export default function App() {
 
   const sectors = useMemo(() => {
     if (!bundle) return ['ALL'];
-    const set = new Set(bundle.rTciSummary.issuer_ranking.map((r) => r.sector));
-    return ['ALL', ...Array.from(set).sort()];
+    return ['ALL', ...Array.from(new Set(bundle.rTciSummary.issuer_ranking.map((r) => r.sector))).sort()];
   }, [bundle]);
 
-  const filteredIssuers = useMemo(() => {
+  const customRankedIssuers = useMemo(() => {
     if (!bundle) return [];
+    const tot = Math.max(1, wTalk + wAction);
+    const alphaT = wTalk / tot;
+    const alphaA = wAction / tot;
+    return bundle.rTciSummary.issuer_ranking
+      .map((r) => {
+        const customGap = 2 * (alphaT * r.talk_rhetoric_score - alphaA * r.realized_action_score);
+        return { ...r, customGap };
+      })
+      .sort((a, b) => b.customGap - a.customGap);
+  }, [bundle, wTalk, wAction]);
+
+  const filteredIssuers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return bundle.rTciSummary.issuer_ranking.filter((r) => {
+    return customRankedIssuers.filter((r) => {
       const okSec = sectorFilter === 'ALL' || r.sector === sectorFilter;
       const okQ =
         !q ||
@@ -106,9 +215,9 @@ export default function App() {
         r.sector.toLowerCase().includes(q);
       return okSec && okQ;
     });
-  }, [bundle, sectorFilter, searchQuery]);
+  }, [customRankedIssuers, sectorFilter, searchQuery]);
 
-  const selectedIssuer: IssuerRank | null = useMemo(() => {
+  const selectedIssuer = useMemo(() => {
     if (!bundle || !selectedTicker) return null;
     return bundle.rTciSummary.issuer_ranking.find((r) => r.ticker === selectedTicker) ?? null;
   }, [bundle, selectedTicker]);
@@ -117,6 +226,12 @@ export default function App() {
     if (!bundle || !selectedTicker) return null;
     return bundle.issuerExcerpts.find((x) => x.ticker === selectedTicker) ?? null;
   }, [bundle, selectedTicker]);
+
+  const toggleCompare = (ticker: string) => {
+    setCompareTickers((prev) =>
+      prev.includes(ticker) ? prev.filter((t) => t !== ticker) : prev.length < 4 ? [...prev, ticker] : prev
+    );
+  };
 
   const dynamicNetSeries = useMemo(() => {
     if (!bundle) return [];
@@ -137,13 +252,14 @@ export default function App() {
     if (!bundle) return [];
     const byDay = new Map<number, { rel_day: number; credible?: number; highGap?: number }>();
     for (const row of bundle.eventCarsSummary) {
+      if (row.rel_day > shockDay) continue;
       const cur = byDay.get(row.rel_day) ?? { rel_day: row.rel_day };
       if (row.tier.startsWith('Credible')) cur.credible = Number(row.mean.toFixed(3));
       if (row.tier.startsWith('High-Gap')) cur.highGap = Number(row.mean.toFixed(3));
       byDay.set(row.rel_day, cur);
     }
     return Array.from(byDay.values()).sort((a, b) => a.rel_day - b.rel_day);
-  }, [bundle]);
+  }, [bundle, shockDay]);
 
   const filteredMultiverse = useMemo(() => {
     if (!bundle) return [];
@@ -153,13 +269,13 @@ export default function App() {
     return bundle.multiverse32.filter((m) => m.shrinkage === 'eb_shrunk');
   }, [bundle, mvFilter]);
 
-  const bibtexText = `@software{sarkodie_2026_meridian_tci,
-  author       = {Sarkodie, Samuel Asumadu},
-  title        = {Meridian Transition Credibility: Talk--Action Gaps in Corporate Decarbonization},
-  year         = {2026},
-  version      = {2.0.0},
-  orcid        = {0000-0001-5035-5983},
-  email        = {asumadusarkodiesamuel@yahoo.com}
+  const bibtexText = `@article{sarkodie_2026_meridian_tci,
+  author  = {Sarkodie, Samuel Asumadu},
+  title   = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
+  year    = {2026},
+  version = {3.0.0},
+  orcid   = {0000-0001-5035-5983},
+  email   = {asumadusarkodiesamuel@yahoo.com}
 }`;
 
   const copyBibtex = () => {
@@ -168,86 +284,100 @@ export default function App() {
     setTimeout(() => setCopiedBib(false), 1800);
   };
 
+  const euCate = bundle?.heterogeneityCates.find((h) => h.subgroup.includes('EU / UK'));
+
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 20px 48px' }}>
-      <header style={{ borderBottom: '2px solid #9f1d35', paddingBottom: 14, marginBottom: 18 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.08em' }}>
-          MERIDIAN TRANSITION CREDIBILITY · MODEL #3 RESEARCH WORKBENCH
+    <div className="tci-shell">
+      <header className="tci-header">
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.08em' }}>
+            MERIDIAN TRANSITION CREDIBILITY · MODEL #3 RESEARCH PLATFORM (v3.0)
+          </div>
+          <h1 className="tci-title">
+            Talk–Action Gaps in Corporate Decarbonization &amp; Left-Tail Crash Risk
+          </h1>
+          <div style={{ fontSize: 13, color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            <span>Samuel Asumadu Sarkodie · Independent Researcher</span>
+            <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: 'var(--blue)' }}>
+              asumadusarkodiesamuel@yahoo.com
+            </a>
+            <a href="https://orcid.org/0000-0001-5035-5983" target="_blank" rel="noreferrer" style={{ color: 'var(--teal)' }}>
+              ORCID: 0000-0001-5035-5983
+            </a>
+          </div>
         </div>
-        <h1 style={{ margin: '6px 0 4px', fontSize: 24, lineHeight: 1.25 }}>
-          Talk–Action Gaps in Corporate Decarbonization &amp; Equity Drawdown Risk
-        </h1>
-        <div style={{ fontSize: 13, color: '#4a4640', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          <span>Samuel Asumadu Sarkodie · Independent Researcher</span>
-          <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: '#1d4ed8' }}>
-            asumadusarkodiesamuel@yahoo.com
-          </a>
-          <a
-            href="https://orcid.org/0000-0001-5035-5983"
-            target="_blank"
-            rel="noreferrer"
-            style={{ color: '#0f766e' }}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button
+            className="tci-tab"
+            onClick={() => setRefereeMode((v) => !v)}
+            title="Toggle Referee Audit Equations & Diagnostics"
           >
-            ORCID: 0000-0001-5035-5983
-          </a>
+            {refereeMode ? 'Referee Mode: ON' : 'Referee Mode'}
+          </button>
+          <button
+            className="tci-tab"
+            onClick={() => setDarkMode((d) => !d)}
+            aria-label="Toggle color theme"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            {darkMode ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
         </div>
       </header>
 
-      <nav
-        role="tablist"
-        aria-label="Explorer sections"
-        style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}
-      >
-        {TABS.map((t) => {
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(t.id)}
-              style={{
-                padding: '8px 14px',
-                borderRadius: 6,
-                border: active ? '1px solid #9f1d35' : '1px solid #d8d1c5',
-                background: active ? '#9f1d35' : '#ffffff',
-                color: active ? '#ffffff' : '#1e293b',
-                fontWeight: active ? 700 : 500,
-                fontSize: 13,
-                cursor: 'pointer',
-              }}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </nav>
-
-      {loading && (
-        <div style={{ padding: 24, background: '#fff', border: '1px solid #d8d1c5', borderRadius: 6 }}>
-          Loading verified empirical bundle...
-        </div>
+      {showStory && bundle && (
+        <section
+          className="tci-card"
+          style={{
+            marginBottom: 18,
+            borderLeft: '4px solid var(--teal)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 260 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--teal)', letterSpacing: '0.06em' }}>
+              30-SECOND EXECUTIVE BRIEF
+            </div>
+            <div style={{ fontSize: 13.5, marginTop: 4 }}>
+              <strong>1. The Puzzle:</strong> Oil majors and heavy emitters pledge net-zero while total CapEx masks fossil drilling.{' '}
+              <strong>2. The Fix:</strong> Sentence-stance NLP + funded green-CapEx separation across {bundle.rTciSummary.n_issuers} global issuers.{' '}
+              <strong>3. The Finding:</strong> Under EU/UK mandatory assurance, a +1 SD Talk–Action Gap triggers{' '}
+              <strong style={{ color: 'var(--accent)' }}>+{euCate?.ncskew_beta.toFixed(3)} NCSKEW</strong> crash risk (p = {euCate?.ncskew_p.toFixed(3)}), while credible firms earn{' '}
+              <strong style={{ color: 'var(--teal)' }}>+{bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct.toFixed(2)}%/yr</strong> net FF5+Mom alpha.
+            </div>
+          </div>
+          <button className="tci-tab" onClick={() => setShowStory(false)} style={{ alignSelf: 'center' }}>
+            Dismiss
+          </button>
+        </section>
       )}
 
-      {!loading && !bundle && (
-        <div style={{ padding: 24, background: '#fff', border: '1px solid #d8d1c5', borderRadius: 6 }}>
-          <p style={{ marginTop: 0 }}>
-            <strong>Summary bundle unavailable</strong> ({loadError ?? 'not found'}). Run the pipeline locally or upload a
-            generated summary JSON file below to inspect results.
-          </p>
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 14px',
-              background: '#0f766e',
-              color: '#fff',
-              borderRadius: 6,
-              cursor: 'pointer',
-              fontSize: 13,
-            }}
+      <nav role="tablist" aria-label="Explorer sections" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+        {TABS.map((t, idx) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={activeTab === t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`tci-tab ${activeTab === t.id ? 'active' : ''}`}
           >
+            <span style={{ opacity: 0.65, marginRight: 5 }}>{idx + 1}.</span>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {loading && <div className="tci-card">Loading verified empirical bundle...</div>}
+
+      {!loading && !bundle && (
+        <div className="tci-card">
+          <p style={{ marginTop: 0 }}>
+            <strong>Summary bundle unavailable</strong> ({loadError ?? 'not found'}). Run the pipeline locally or upload a generated summary JSON file below.
+          </p>
+          <label className="tci-tab active" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Upload size={15} /> Upload Summary JSON
             <input type="file" accept="application/json" onChange={handleUploadBundle} style={{ display: 'none' }} />
           </label>
@@ -256,96 +386,70 @@ export default function App() {
 
       {bundle && activeTab === 'overview' && (
         <div style={{ display: 'grid', gap: 18 }}>
-          <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
-            <div style={cardStyle}>
-              <div style={kpiLabel}>Verified Issuers</div>
-              <div style={kpiVal}>{bundle.rTciSummary.n_issuers} Global Firms</div>
-              <div style={kpiSub}>{bundle.provenance.stage01.n_annual_filings} annual SEC filings</div>
+          <section className="tci-grid-kpi">
+            <div className="tci-card">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Verified SEC Universe</div>
+              <div className="tci-num" style={{ fontSize: 22, fontWeight: 700 }}>{bundle.rTciSummary.n_issuers} Global Issuers</div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{bundle.provenance.stage01.n_annual_filings} 10-K/20-F filings</div>
             </div>
-            <div style={cardStyle}>
-              <div style={kpiLabel}>FF5+Mom Net Alpha (25 bps)</div>
-              <div style={{ ...kpiVal, color: '#0f766e' }}>
-                {bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct >= 0 ? '+' : ''}
-                {bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct.toFixed(2)}%/yr
+            <div className="tci-card">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>FF5+Mom Net Alpha (25 bps)</div>
+              <div className="tci-num" style={{ fontSize: 22, fontWeight: 700, color: 'var(--teal)' }}>
+                +{bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct.toFixed(2)}%/yr
               </div>
-              <div style={kpiSub}>
-                Gross {bundle.rTciSummary.ew_gross.ff5m_alpha_ann_pct.toFixed(2)}% (t_NW ={' '}
-                {bundle.rTciSummary.ew_gross.ff5m_t_nw.toFixed(2)})
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                Gross +{bundle.rTciSummary.ew_gross.ff5m_alpha_ann_pct.toFixed(2)}% (t_NW = {bundle.rTciSummary.ew_gross.ff5m_t_nw.toFixed(2)})
               </div>
             </div>
-            <div style={cardStyle}>
-              <div style={kpiLabel}>Two-Way FE Drawdown Beta</div>
-              <div style={{ ...kpiVal, color: '#9f1d35' }}>
-                {bundle.stataMain[1]?.beta.toFixed(2) ?? '--'} pp
+            <div className="tci-card">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>EU/UK Assurance Crash Risk</div>
+              <div className="tci-num" style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>
+                +{euCate?.ncskew_beta.toFixed(3) ?? '--'} NCSKEW
               </div>
-              <div style={kpiSub}>p = {bundle.stataMain[1]?.p_value.toFixed(4) ?? '--'} per +1 SD Gap</div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>p = {euCate?.ncskew_p.toFixed(4) ?? '--'} (N = {euCate?.n_obs ?? '--'})</div>
             </div>
-            <div style={cardStyle}>
-              <div style={kpiLabel}>Multiverse Support</div>
-              <div style={kpiVal}>
-                {bundle.multiverse32.filter((m) => m.beta > 0).length} / {bundle.multiverse32.length} Positive
+            <div className="tci-card">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Sec×Qtr+Ctrl Drawdown Beta</div>
+              <div className="tci-num" style={{ fontSize: 22, fontWeight: 700 }}>
+                +{bundle.stataMain[2]?.beta.toFixed(2) ?? '--'} pp
               </div>
-              <div style={kpiSub}>
-                {bundle.multiverse32.filter((m) => m.p_value < 0.05).length} specs at p &lt; 0.05
-              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>R² = {bundle.stataMain[2]?.r2.toFixed(3) ?? '--'}</div>
             </div>
           </section>
 
-          <section style={cardStyle}>
+          <section className="tci-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 17 }}>Corporate Talk–Action Frontier</h2>
-                <div style={{ fontSize: 12, color: '#64748b' }}>
-                  Realized Action Index (x) vs. SEC 10-K/20-F Climate Rhetoric (y)
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  Click any firm dot to open its filing evidence &amp; scorecard
                 </div>
               </div>
-              <select
-                aria-label="Filter by sector"
-                value={sectorFilter}
-                onChange={(e) => setSectorFilter(e.target.value)}
-                style={inputStyle}
-              >
-                {sectors.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <select aria-label="Filter by sector" value={sectorFilter} onChange={(e) => setSectorFilter(e.target.value)} className="tci-input">
+                  {sectors.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <button className="tci-tab" onClick={() => exportCsvRows(filteredIssuers)} style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>
+                  <Download size={14} /> CSV
+                </button>
+              </div>
             </div>
             <div style={{ width: '100%', height: 340 }}>
               <ResponsiveContainer>
                 <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis
-                    type="number"
-                    dataKey="realized_action_score"
-                    name="Realized Action"
-                    domain={[0, 1]}
-                    label={{ value: 'Realized Action Index', position: 'bottom', offset: 0 }}
-                  />
-                  <YAxis
-                    type="number"
-                    dataKey="talk_rhetoric_score"
-                    name="Climate Rhetoric"
-                    domain={[0, 1]}
-                    label={{ value: 'Climate Rhetoric', angle: -90, position: 'insideLeft' }}
-                  />
+                  <XAxis type="number" dataKey="realized_action_score" name="Verified Green Action" domain={[0, 1]} />
+                  <YAxis type="number" dataKey="talk_rhetoric_score" name="Sentence-Stance Rhetoric" domain={[0, 1]} />
                   <Tooltip
-                    cursor={{ strokeDasharray: '3 3' }}
                     formatter={(val: unknown, name: unknown) => [Number(val).toFixed(3), String(name)]}
                     labelFormatter={(_, payload) => {
                       const p = payload?.[0]?.payload as IssuerRank | undefined;
                       return p ? `${p.ticker} · ${p.company_name} (${p.sector})` : '';
                     }}
                   />
-                  <ReferenceLine
-                    segment={[
-                      { x: 0, y: 0 },
-                      { x: 1, y: 1 },
-                    ]}
-                    stroke="#64748b"
-                    strokeDasharray="4 4"
-                  />
+                  <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="#64748b" strokeDasharray="4 4" />
                   <Scatter
                     name="Issuers"
                     data={filteredIssuers}
@@ -362,158 +466,292 @@ export default function App() {
               </ResponsiveContainer>
             </div>
           </section>
+
+          <section className="tci-grid-2">
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--teal)' }}>
+                <Award size={16} /> Top 5 Most Credible Transitioners
+              </h3>
+              {[...bundle.rTciSummary.issuer_ranking]
+                .sort((a, b) => b.tci_score - a.tci_score)
+                .slice(0, 5)
+                .map((r) => (
+                  <div
+                    key={r.ticker}
+                    onClick={() => { setSelectedTicker(r.ticker); setActiveTab('issuers'); }}
+                    style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13 }}
+                  >
+                    <span><strong>{r.ticker}</strong> · {r.company_name}</span>
+                    <span className="tci-num" style={{ color: 'var(--teal)', fontWeight: 700 }}>TCI {r.tci_score.toFixed(1)}</span>
+                  </div>
+                ))}
+            </div>
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)' }}>
+                <TrendingUp size={16} /> Top 5 Widest Talk–Action Gaps
+              </h3>
+              {bundle.rTciSummary.issuer_ranking.slice(0, 5).map((r) => (
+                <div
+                  key={r.ticker}
+                  onClick={() => { setSelectedTicker(r.ticker); setActiveTab('issuers'); }}
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13 }}
+                >
+                  <span><strong>{r.ticker}</strong> · {r.company_name}</span>
+                  <span className="tci-num" style={{ color: 'var(--accent)', fontWeight: 700 }}>+{r.talk_action_gap.toFixed(3)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       )}
 
       {bundle && activeTab === 'issuers' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 16 }}>
-          <section style={cardStyle}>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <div style={{ position: 'relative', flex: 1 }}>
-                <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: '#64748b' }} />
-                <input
-                  type="text"
-                  placeholder="Search ticker, company, or sector..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ ...inputStyle, width: '100%', paddingLeft: 30, boxSizing: 'border-box' }}
-                />
-              </div>
-              <select value={sectorFilter} onChange={(e) => setSectorFilter(e.target.value)} style={inputStyle}>
-                {sectors.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+        <div style={{ display: 'grid', gap: 16 }}>
+          <section className="tci-card" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <Sliders size={15} /> <strong>Custom TCI Weights:</strong>
+              <span>Rhetoric ({wTalk}%)</span>
+              <input type="range" min={10} max={90} value={wTalk} onChange={(e) => { setWTalk(Number(e.target.value)); setWAction(100 - Number(e.target.value)); }} />
+              <span>Action ({wAction}%)</span>
             </div>
-            <div style={{ maxHeight: 460, overflowY: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                <thead>
-                  <tr style={{ borderBottom: '1.5px solid #1e293b', textAlign: 'left' }}>
-                    <th style={{ padding: 6 }}>Issuer</th>
-                    <th style={{ padding: 6 }}>Wave</th>
-                    <th style={{ padding: 6, textAlign: 'right' }}>TCI</th>
-                    <th style={{ padding: 6, textAlign: 'right' }}>Gap</th>
-                    <th style={{ padding: 6, textAlign: 'right' }}>Drawdown</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredIssuers.map((r) => (
-                    <tr
-                      key={r.ticker}
-                      onClick={() => setSelectedTicker(r.ticker)}
-                      style={{
-                        borderBottom: '1px solid #f1f5f9',
-                        cursor: 'pointer',
-                        background: selectedTicker === r.ticker ? '#fef2f2' : 'transparent',
-                      }}
-                    >
-                      <td style={{ padding: 6 }}>
-                        <strong>{r.ticker}</strong> · {r.company_name}
-                      </td>
-                      <td style={{ padding: 6, fontSize: 11, color: '#475569' }}>{r.csrd_wave}</td>
-                      <td style={{ padding: 6, textAlign: 'right' }}>{r.tci_score.toFixed(1)}</td>
-                      <td style={{ padding: 6, textAlign: 'right', color: r.talk_action_gap > 0 ? '#9f1d35' : '#0f766e', fontWeight: 600 }}>
-                        {r.talk_action_gap >= 0 ? '+' : ''}
-                        {r.talk_action_gap.toFixed(3)}
-                      </td>
-                      <td style={{ padding: 6, textAlign: 'right' }}>
-                        {r.fwd_drawdown_pct !== null ? `-${r.fwd_drawdown_pct.toFixed(1)}%` : '--'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              Pin up to 4 peers ({compareTickers.length}/4) to compare side by side · Shortcut: <code>/</code> search
             </div>
           </section>
 
-          <aside style={cardStyle}>
-            {selectedIssuer ? (
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h2 style={{ margin: 0, fontSize: 18 }}>
-                    {selectedIssuer.ticker} · {selectedIssuer.company_name}
-                  </h2>
-                  <span style={{ fontSize: 11, padding: '3px 8px', background: '#f1f5f9', borderRadius: 4 }}>
-                    {selectedIssuer.sector}
-                  </span>
-                </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
-                  Jurisdiction: {selectedIssuer.jurisdiction} · CSRD Cohort: {selectedIssuer.csrd_wave}
-                </div>
-                {selectedExcerpt && (
-                  <div style={{ marginTop: 12, padding: 10, background: '#f8fafc', borderRadius: 6, fontSize: 12 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <FileText size={13} /> Latest Filing ({selectedExcerpt.form}, {selectedExcerpt.filing_date})
-                    </div>
-                    <p style={{ margin: 0, color: '#334155', lineHeight: 1.45 }}>
-                      {selectedExcerpt.excerpt || 'No climate passage excerpt cached.'}
-                    </p>
-                  </div>
-                )}
-                <div style={{ width: '100%', height: 180, marginTop: 14 }}>
-                  <ResponsiveContainer>
-                    <LineChart data={bundle.issuerHistory[selectedIssuer.ticker] ?? []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="fiscal_year" />
-                      <YAxis domain={[0, 1]} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="talk_rhetoric_score" name="Talk" stroke="#9f1d35" strokeWidth={2} />
-                      <Line type="monotone" dataKey="realized_action_score" name="Action" stroke="#0f766e" strokeWidth={2} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+          {compareTickers.length > 0 && (
+            <section className="tci-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <GitCompare size={15} /> Peer Comparator ({compareTickers.join(' vs ')})
+                </h3>
+                <button className="tci-tab" onClick={() => setCompareTickers([])}>Clear</button>
               </div>
-            ) : (
-              <div>Select an issuer row to inspect extracted filing evidence.</div>
-            )}
-          </aside>
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${compareTickers.length}, 1fr)`, gap: 12 }}>
+                {compareTickers.map((tk) => {
+                  const item = bundle.rTciSummary.issuer_ranking.find((r) => r.ticker === tk);
+                  if (!item) return null;
+                  return (
+                    <div key={tk} style={{ padding: 10, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 12.5 }}>
+                      <strong>{item.ticker} · {item.company_name}</strong>
+                      <div>Sector: {item.sector} ({item.csrd_wave})</div>
+                      <div>TCI: <strong>{item.tci_score.toFixed(1)}</strong> | Gap: <strong>{item.talk_action_gap.toFixed(3)}</strong></div>
+                      <div>Drawdown: {item.fwd_drawdown_pct?.toFixed(1) ?? '--'}% | NCSKEW: {item.ncskew?.toFixed(3) ?? '--'}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 16 }}>
+            <section className="tci-card">
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--muted)' }} />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    placeholder="Search ticker, company, or sector..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="tci-input"
+                    style={{ width: '100%', paddingLeft: 30 }}
+                  />
+                </div>
+                <select value={sectorFilter} onChange={(e) => setSectorFilter(e.target.value)} className="tci-input">
+                  {sectors.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ maxHeight: 470, overflowY: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1.5px solid var(--text)', textAlign: 'left' }}>
+                      <th style={{ padding: 6 }}>Issuer</th>
+                      <th style={{ padding: 6 }}>Trend</th>
+                      <th style={{ padding: 6, textAlign: 'right' }}>TCI</th>
+                      <th style={{ padding: 6, textAlign: 'right' }}>Gap</th>
+                      <th style={{ padding: 6, textAlign: 'right' }}>Compare</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredIssuers.map((r) => {
+                      const hist = (bundle.issuerHistory[r.ticker] ?? []).map((h) => h.realized_action_score - h.talk_rhetoric_score);
+                      const pinned = compareTickers.includes(r.ticker);
+                      return (
+                        <tr
+                          key={r.ticker}
+                          onClick={() => setSelectedTicker(r.ticker)}
+                          style={{
+                            borderBottom: '1px solid var(--border)',
+                            cursor: 'pointer',
+                            background: selectedTicker === r.ticker ? 'rgba(159, 29, 53, 0.08)' : 'transparent',
+                          }}
+                        >
+                          <td style={{ padding: 6 }}>
+                            <strong>{r.ticker}</strong> · {r.company_name}
+                            <div style={{ fontSize: 11, color: 'var(--muted)' }}>{r.sector} · {r.csrd_wave}</div>
+                          </td>
+                          <td style={{ padding: 6 }}><MiniSparkline values={hist} /></td>
+                          <td className="tci-num" style={{ padding: 6, textAlign: 'right' }}>{r.tci_score.toFixed(1)}</td>
+                          <td className="tci-num" style={{ padding: 6, textAlign: 'right', color: r.customGap > 0 ? 'var(--accent)' : 'var(--teal)', fontWeight: 600 }}>
+                            {r.customGap >= 0 ? '+' : ''}{r.customGap.toFixed(3)}
+                          </td>
+                          <td style={{ padding: 6, textAlign: 'right' }}>
+                            <button
+                              className="tci-tab"
+                              style={{ padding: '3px 8px', fontSize: 11 }}
+                              onClick={(e) => { e.stopPropagation(); toggleCompare(r.ticker); }}
+                            >
+                              {pinned ? 'Pinned' : '+ Pin'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <aside className="tci-card">
+              {selectedIssuer ? (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div>
+                      <h2 style={{ margin: 0, fontSize: 18 }}>{selectedIssuer.ticker} · {selectedIssuer.company_name}</h2>
+                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>
+                        {selectedIssuer.sector} · {selectedIssuer.jurisdiction} ({selectedIssuer.csrd_wave})
+                      </div>
+                    </div>
+                    <button
+                      className="tci-tab active"
+                      onClick={() => exportCompanyScorecardPng(selectedIssuer, selectedExcerpt)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                    >
+                      <Download size={13} /> PNG Card
+                    </button>
+                  </div>
+
+                  {selectedExcerpt && (
+                    <div style={{ marginTop: 12, padding: 11, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <FileText size={13} /> SEC {selectedExcerpt.form} ({selectedExcerpt.filing_date})
+                        </strong>
+                        {selectedExcerpt.sec_filing_url && (
+                          <a
+                            href={selectedExcerpt.sec_filing_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11.5 }}
+                          >
+                            SEC Filing <ExternalLink size={11} />
+                          </a>
+                        )}
+                      </div>
+                      <p style={{ margin: 0, lineHeight: 1.5 }}>
+                        {highlightClimateText(selectedExcerpt.excerpt || 'No climate passage excerpt cached.')}
+                      </p>
+                    </div>
+                  )}
+
+                  <div style={{ width: '100%', height: 190, marginTop: 14 }}>
+                    <ResponsiveContainer>
+                      <LineChart data={bundle.issuerHistory[selectedIssuer.ticker] ?? []}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="fiscal_year" />
+                        <YAxis domain={[0, 1]} />
+                        <Tooltip />
+                        <Legend />
+                        <Line type="monotone" dataKey="talk_rhetoric_score" name="Stance Talk" stroke="#9f1d35" strokeWidth={2} />
+                        <Line type="monotone" dataKey="realized_action_score" name="Green Action" stroke="#0f766e" strokeWidth={2} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              ) : (
+                <div>Select an issuer row to inspect extracted filing evidence.</div>
+              )}
+            </aside>
+          </div>
         </div>
       )}
 
       {bundle && activeTab === 'events' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          <section style={cardStyle}>
-            <h2 style={{ marginTop: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Activity size={16} /> Regulatory Milestone CARs [-20, +60]
-            </h2>
-            <div style={{ width: '100%', height: 300 }}>
-              <ResponsiveContainer>
-                <LineChart data={carPivot}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="rel_day" />
-                  <YAxis unit="%" />
-                  <Tooltip />
-                  <Legend />
-                  <ReferenceLine x={0} stroke="#334155" strokeDasharray="3 3" />
-                  <ReferenceLine y={0} stroke="#94a3b8" />
-                  <Line type="monotone" dataKey="credible" name="Credible (Bottom Tercile)" stroke="#0f766e" dot={false} strokeWidth={2} />
-                  <Line type="monotone" dataKey="highGap" name="High-Gap (Top Tercile)" stroke="#9f1d35" dot={false} strokeWidth={2} />
-                </LineChart>
-              </ResponsiveContainer>
+        <div style={{ display: 'grid', gap: 16 }}>
+          <section className="tci-card" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <Play size={15} /> <strong>Policy Shock Replay Horizon:</strong> Day <code>{shockDay}</code>
+              <input type="range" min={0} max={60} step={5} value={shockDay} onChange={(e) => setShockDay(Number(e.target.value))} />
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {POLICY_SHOCKS.map((s) => (
+                <button key={s.date} className="tci-tab" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => setShockDay(s.day)}>
+                  {s.date}: {s.label}
+                </button>
+              ))}
             </div>
           </section>
 
-          <section style={cardStyle}>
-            <h2 style={{ marginTop: 0, fontSize: 16 }}>
-              Staggered DiD Event-Time (EU CSRD Wave 1, Pre-trend p ={' '}
-              {bundle.didEventStudy[0]?.pre_trend_p.toFixed(3) ?? '--'})
-            </h2>
-            <div style={{ width: '100%', height: 300 }}>
+          <div className="tci-grid-2">
+            <section className="tci-card">
+              <h2 style={{ marginTop: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Activity size={16} /> Regulatory Milestone CARs [-20, +{shockDay}]
+              </h2>
+              <div style={{ width: '100%', height: 290 }}>
+                <ResponsiveContainer>
+                  <LineChart data={carPivot}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="rel_day" />
+                    <YAxis unit="%" />
+                    <Tooltip />
+                    <Legend />
+                    <ReferenceLine x={0} stroke="#334155" strokeDasharray="3 3" />
+                    <ReferenceLine y={0} stroke="#94a3b8" />
+                    <Line type="monotone" dataKey="credible" name="Credible (Bottom Tercile)" stroke="#0f766e" dot={false} strokeWidth={2} />
+                    <Line type="monotone" dataKey="highGap" name="High-Gap (Top Tercile)" stroke="#9f1d35" dot={false} strokeWidth={2} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="tci-card">
+              <h2 style={{ marginTop: 0, fontSize: 16 }}>
+                Staggered DiD (EU CSRD Wave 1 · Pre-trend p = {bundle.didEventStudy[0]?.pre_trend_p.toFixed(3) ?? '--'})
+              </h2>
+              <div style={{ width: '100%', height: 290 }}>
+                <ResponsiveContainer>
+                  <LineChart data={bundle.didEventStudy}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="rel_k" />
+                    <YAxis />
+                    <Tooltip />
+                    <ReferenceLine x={-1} stroke="#9f1d35" strokeDasharray="3 3" />
+                    <ReferenceLine y={0} stroke="#94a3b8" />
+                    <Line type="monotone" dataKey="beta" name="DiD Beta" stroke="#1d4ed8" strokeWidth={2} />
+                    <Line type="monotone" dataKey="ci_high" name="95% CI High" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
+                    <Line type="monotone" dataKey="ci_low" name="95% CI Low" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          </div>
+
+          <section className="tci-card">
+            <h2 style={{ marginTop: 0, fontSize: 16 }}>Jordà (2005) Local Projections (Horizons h = 0..4 Quarters)</h2>
+            <div style={{ width: '100%', height: 220 }}>
               <ResponsiveContainer>
-                <LineChart data={bundle.didEventStudy}>
+                <BarChart data={bundle.localProjections.filter((p) => p.outcome === 'fwd_drawdown_pct')}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="rel_k" />
+                  <XAxis dataKey="horizon" />
                   <YAxis />
                   <Tooltip />
-                  <ReferenceLine x={-1} stroke="#9f1d35" strokeDasharray="3 3" />
-                  <ReferenceLine y={0} stroke="#94a3b8" />
-                  <Line type="monotone" dataKey="beta" name="DiD Beta (Gap Z)" stroke="#1d4ed8" strokeWidth={2} />
-                  <Line type="monotone" dataKey="ci_high" name="95% CI High" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
-                  <Line type="monotone" dataKey="ci_low" name="95% CI Low" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
-                </LineChart>
+                  <ReferenceLine y={0} stroke="#334155" />
+                  <Bar dataKey="beta" name="Drawdown Response (pp)" fill="#1d4ed8" />
+                </BarChart>
               </ResponsiveContainer>
             </div>
           </section>
@@ -522,21 +760,14 @@ export default function App() {
 
       {bundle && activeTab === 'portfolios' && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <section style={cardStyle}>
+          <section className="tci-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
               <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <TrendingUp size={16} /> Long Q1 (Credible) – Short Q5 (High-Gap) Equity Curve
               </h2>
               <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
                 One-Way Cost: <strong>{costBps} bps</strong>
-                <input
-                  type="range"
-                  min={0}
-                  max={75}
-                  step={5}
-                  value={costBps}
-                  onChange={(e) => setCostBps(Number(e.target.value))}
-                />
+                <input type="range" min={0} max={75} step={5} value={costBps} onChange={(e) => setCostBps(Number(e.target.value))} />
               </label>
             </div>
             <div style={{ width: '100%', height: 300 }}>
@@ -556,9 +787,9 @@ export default function App() {
             </div>
           </section>
 
-          <section style={cardStyle}>
+          <section className="tci-card">
             <h2 style={{ marginTop: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <BarChart3 size={16} /> Quintile Fama–French 5F + Momentum Alphas (%/yr)
+              <BarChart3 size={16} /> Quintile FF5+Mom Alphas (GRS F = {bundle.rTciSummary.grs_test.f_stat.toFixed(2)}, p = {bundle.rTciSummary.grs_test.p_value.toFixed(3)})
             </h2>
             <div style={{ width: '100%', height: 240 }}>
               <ResponsiveContainer>
@@ -582,19 +813,19 @@ export default function App() {
 
       {bundle && activeTab === 'multiverse' && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <section style={cardStyle}>
+          <section className="tci-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Layers size={16} /> 32-Specification Multiverse Curve
+                <Layers size={16} /> 64-Specification Multiverse Curve
               </h2>
-              <select value={mvFilter} onChange={(e) => setMvFilter(e.target.value)} style={inputStyle}>
-                <option value="ALL">All 32 Specifications</option>
+              <select value={mvFilter} onChange={(e) => setMvFilter(e.target.value)} className="tci-input">
+                <option value="ALL">All 64 Specifications</option>
                 <option value="SIG">Significant Only (p &lt; 0.05)</option>
                 <option value="SECYQ">Sector×Quarter FE + Controls</option>
                 <option value="EB">Empirical-Bayes Shrunk Only</option>
               </select>
             </div>
-            <div style={{ width: '100%', height: 280 }}>
+            <div style={{ width: '100%', height: 270 }}>
               <ResponsiveContainer>
                 <BarChart data={filteredMultiverse}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -602,7 +833,7 @@ export default function App() {
                   <YAxis />
                   <Tooltip />
                   <ReferenceLine y={0} stroke="#9f1d35" />
-                  <Bar dataKey="beta" name="Drawdown Beta (pp)">
+                  <Bar dataKey="beta" name="Point Estimate">
                     {filteredMultiverse.map((m) => (
                       <Cell key={m.spec_id} fill={m.p_value < 0.05 ? '#0f766e' : '#94a3b8'} />
                     ))}
@@ -612,93 +843,147 @@ export default function App() {
             </div>
           </section>
 
-          <section style={cardStyle}>
-            <h2 style={{ marginTop: 0, fontSize: 16 }}>Falsification &amp; Placebo Tests</h2>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #1e293b', textAlign: 'left' }}>
-                  <th style={{ padding: 6 }}>Test</th>
-                  <th style={{ padding: 6, textAlign: 'right' }}>Estimate</th>
-                  <th style={{ padding: 6, textAlign: 'right' }}>SE / SD</th>
-                  <th style={{ padding: 6, textAlign: 'right' }}>p-value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {bundle.placeboTests.map((p) => (
-                  <tr key={p.test_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: 6 }}>{p.description}</td>
-                    <td style={{ padding: 6, textAlign: 'right' }}>{p.estimate.toFixed(4)}</td>
-                    <td style={{ padding: 6, textAlign: 'right' }}>{p.se_or_sd.toFixed(4)}</td>
-                    <td style={{ padding: 6, textAlign: 'right' }}>{p.p_value.toFixed(4)}</td>
+          <div className="tci-grid-2">
+            <section className="tci-card">
+              <h2 style={{ marginTop: 0, fontSize: 16 }}>Double / Debiased Machine Learning (5-Fold)</h2>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--text)', textAlign: 'left' }}>
+                    <th style={{ padding: 6 }}>Outcome</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>DML Theta</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>Clustered SE</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>p-value</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+                </thead>
+                <tbody>
+                  {bundle.dmlEstimates.map((d) => (
+                    <tr key={d.outcome} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: 6 }}>{d.outcome}</td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right', fontWeight: 600 }}>{d.theta_dml.toFixed(4)}</td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right' }}>{d.se_clustered.toFixed(4)}</td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right' }}>{d.p_value.toFixed(4)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+
+            <section className="tci-card">
+              <h2 style={{ marginTop: 0, fontSize: 16 }}>Subgroup CATE Heterogeneity</h2>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--text)', textAlign: 'left' }}>
+                    <th style={{ padding: 6 }}>Subgroup</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>DD Beta</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>NCSKEW Beta</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>NCSKEW p</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bundle.heterogeneityCates.map((h) => (
+                    <tr key={h.subgroup} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: 6 }}>{h.subgroup}</td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right' }}>{h.dd_beta.toFixed(3)}</td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right', fontWeight: 600, color: h.ncskew_p < 0.05 ? 'var(--accent)' : 'inherit' }}>
+                        {h.ncskew_beta.toFixed(3)}
+                      </td>
+                      <td className="tci-num" style={{ padding: 6, textAlign: 'right' }}>{h.ncskew_p.toFixed(4)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </div>
         </div>
       )}
 
       {bundle && activeTab === 'methodology' && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <section style={cardStyle}>
+          <section className="tci-card">
             <h2 style={{ marginTop: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <ShieldCheck size={16} /> Provenance &amp; Data Coverage Audit
+              <ShieldCheck size={16} /> Provenance &amp; Cross-Engine Parity
             </h2>
-            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7, fontSize: 13.5 }}>
-              <li>
-                SEC EDGAR Annual Filings: <strong>{bundle.provenance.stage01.n_annual_filings}</strong> filings across{' '}
-                <strong>{bundle.provenance.stage01.n_issuers_with_filings}</strong> verified issuers (CapEx XBRL coverage:{' '}
-                {(bundle.provenance.stage01.capex_coverage_share * 100).toFixed(1)}%).
-              </li>
-              <li>
-                Climate TRACE / EPA GHGRP Emissions Match Rate:{' '}
-                <strong>{(bundle.provenance.stage01b.emissions_matched_share * 100).toFixed(1)}%</strong>.
-              </li>
-              <li>
-                Market Returns &amp; French 5F+Mom Coverage: <strong>{bundle.provenance.stage01c.n_issuers_with_prices}</strong>{' '}
-                priced issuers ({bundle.provenance.stage01c.n_monthly_rows.toLocaleString()} issuer-months).
-              </li>
-              <li>
-                Cross-language FE parity (R vs. Stata): R two-way FE beta ={' '}
-                <strong>{bundle.rTciSummary.fixest_fe_parity.beta.toFixed(4)}</strong> vs. Stata ={' '}
-                <strong>{bundle.stataMain[1]?.beta.toFixed(4) ?? '--'}</strong>.
-              </li>
+            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.75, fontSize: 13.5 }}>
+              <li>SEC EDGAR Annual Filings: <strong>{bundle.provenance.stage01.n_annual_filings}</strong> filings across <strong>{bundle.provenance.stage01.n_issuers_with_filings}</strong> issuers (CapEx XBRL coverage: {(bundle.provenance.stage01.capex_coverage_share * 100).toFixed(1)}%).</li>
+              <li>EPA GHGRP Facility Emissions Match: <strong>{(bundle.provenance.stage01b.emissions_matched_share * 100).toFixed(1)}%</strong>.</li>
+              <li>Market Returns &amp; French 5F+Mom: <strong>{bundle.provenance.stage01c.n_issuers_with_prices}</strong> priced issuers ({bundle.provenance.stage01c.n_monthly_rows.toLocaleString()} issuer-months).</li>
+              <li>R <code>fixest</code> vs. Stata Two-Way FE Parity: R = <strong>{bundle.rTciSummary.fixest_fe_parity.beta.toFixed(4)}</strong> vs. Stata = <strong>{bundle.stataMain[1]?.beta.toFixed(4) ?? '--'}</strong>.</li>
             </ul>
+            {refereeMode && (
+              <div style={{ marginTop: 12, padding: 12, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 12.5 }}>
+                <strong>Referee Specification Equations:</strong>
+                <div>Panel: <code>Y_&#123;i,t+1&#125; = β · GapZ_&#123;i,t&#125; + γ · CleanTech_&#123;i,t&#125; + α_i + δ_t + ε_&#123;i,t&#125;</code> (two-way clustered by issuer &amp; quarter).</div>
+                <div>Fama–MacBeth cross-sectional slope: <strong>{bundle.rTciSummary.fama_macbeth.mean_slope_bps.toFixed(2)} bps/mo</strong> (t = {bundle.rTciSummary.fama_macbeth.t_stat.toFixed(2)}).</div>
+              </div>
+            )}
           </section>
 
-          <section style={cardStyle}>
+          <section className="tci-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <BookOpen size={16} /> BibTeX Citation
               </h2>
-              <button onClick={copyBibtex} style={{ ...inputStyle, display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <button onClick={copyBibtex} className="tci-tab" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Copy size={13} /> {copiedBib ? 'Copied' : 'Copy BibTeX'}
               </button>
             </div>
-            <pre style={{ margin: 0, padding: 12, background: '#f8fafc', borderRadius: 6, fontSize: 12, overflowX: 'auto' }}>
+            <pre style={{ margin: 0, padding: 12, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 12, overflowX: 'auto' }}>
               {bibtexText}
             </pre>
           </section>
         </div>
       )}
+
+      {bundle && activeTab === 'audit' && (
+        <section className="tci-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <CheckCircle2 size={16} /> Local Blind Human-Audit Annotation Lab
+              </h2>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                Rated {Object.keys(auditRatings).length} / {bundle.auditPassages.length} blind SEC climate passages
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button className="tci-tab" disabled={auditIdx <= 0} onClick={() => setAuditIdx((i) => Math.max(0, i - 1))}>Prev</button>
+              <button className="tci-tab" disabled={auditIdx >= bundle.auditPassages.length - 1} onClick={() => setAuditIdx((i) => Math.min(bundle.auditPassages.length - 1, i + 1))}>Next</button>
+            </div>
+          </div>
+
+          {bundle.auditPassages[auditIdx] ? (
+            <div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>
+                Passage <strong>{bundle.auditPassages[auditIdx].audit_id}</strong> · {bundle.auditPassages[auditIdx].sector} · FY {bundle.auditPassages[auditIdx].fiscal_year}
+              </div>
+              <div style={{ padding: 14, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 13.5, lineHeight: 1.55, marginBottom: 12 }}>
+                {highlightClimateText(bundle.auditPassages[auditIdx].excerpt)}
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Human Rhetoric Rating (1 = Concrete Action, 5 = Pure Cheap Talk):</span>
+                {[1, 2, 3, 4, 5].map((score) => {
+                  const id = bundle.auditPassages[auditIdx].audit_id;
+                  const active = auditRatings[id] === score;
+                  return (
+                    <button
+                      key={score}
+                      className={`tci-tab ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        setAuditRatings((prev) => ({ ...prev, [id]: score }));
+                        if (auditIdx < bundle.auditPassages.length - 1) setAuditIdx((i) => i + 1);
+                      }}
+                    >
+                      {score}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div>No blind audit passages loaded.</div>
+          )}
+        </section>
+      )}
     </div>
   );
 }
-
-const cardStyle = {
-  background: '#ffffff',
-  padding: 16,
-  border: '1px solid #d8d1c5',
-  borderRadius: 6,
-};
-
-const kpiLabel = { fontSize: 12, color: '#5a544c' };
-const kpiVal = { fontSize: 22, fontWeight: 700, margin: '4px 0' };
-const kpiSub = { fontSize: 11.5, color: '#64748b' };
-const inputStyle = {
-  padding: '6px 10px',
-  borderRadius: 6,
-  border: '1px solid #cbd5e1',
-  background: '#fff',
-  fontSize: 13,
-};

@@ -1,0 +1,36 @@
+name: Quarterly SEC EDGAR Filing Watcher
+
+on:
+  schedule:
+    - cron: "0 6 15 1,4,7,10 *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-edgar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code-only repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install lightweight checker dependencies
+        run: pip install requests pandas pyarrow
+
+      - name: Probe latest SEC EDGAR submissions counts
+        env:
+          SEC_USER_AGENT: "MeridianTransitionCredibility/3.0 (asumadusarkodiesamuel@yahoo.com)"
+        run: |
+          python -c "
+          import json, requests, pathlib
+          u = json.loads(pathlib.Path('pipeline/issuer_universe.json').read_text())[:10]
+          for iss in u:
+              r = requests.get(f'https://data.sec.gov/submissions/CIK{iss[\"cik\"]}.json', headers={'User-Agent': '${{ env.SEC_USER_AGENT }}'}, timeout=15)
+              print(iss['ticker'], r.status_code)
+          "

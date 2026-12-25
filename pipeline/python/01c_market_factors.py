@@ -138,6 +138,37 @@ def fetch_prices(issuers: list[dict[str, Any]], mode: str) -> pd.DataFrame:
     return px
 
 
+def compute_crash_metrics(
+    win_rets: pd.Series, mkt_win: pd.Series
+) -> tuple[float, float, float, float, float]:
+    """Compute NCSKEW, DUVOL, 5% Expected Shortfall, Downside Beta, and Annualized IVOL."""
+    r = win_rets.dropna()
+    if len(r) < 60:
+        return np.nan, np.nan, np.nan, np.nan, np.nan
+    m = mkt_win.reindex(r.index).fillna(0.0)
+    var_m = float(np.var(m))
+    beta = float(np.cov(r, m)[0, 1] / var_m) if var_m > 1e-10 else 1.0
+    resid = r - beta * m
+    w = np.log1p(np.clip(resid.values, -0.95, 2.0))
+    n = len(w)
+    w_dm = w - w.mean()
+    s2 = float(np.sum(w_dm ** 2))
+    ncskew = float(-(n * ((n - 1) ** 1.5) * np.sum(w_dm ** 3)) / ((n - 1) * (n - 2) * (s2 ** 1.5))) if (n > 10 and s2 > 1e-12) else np.nan
+    down = w_dm[w_dm < 0]
+    up = w_dm[w_dm > 0]
+    duvol = float(np.log(((len(up) - 1) * np.sum(down ** 2)) / ((len(down) - 1) * np.sum(up ** 2)))) if (len(down) >= 5 and len(up) >= 5 and np.sum(up ** 2) > 1e-12) else np.nan
+    q05 = float(np.quantile(r.values, 0.05))
+    tail = r.values[r.values <= q05]
+    es_5pct = float(abs(tail.mean()) * 100.0) if len(tail) > 0 else np.nan
+    neg_mask = m.values < 0
+    if neg_mask.sum() >= 20 and np.var(m.values[neg_mask]) > 1e-10:
+        downside_beta = float(np.cov(r.values[neg_mask], m.values[neg_mask])[0, 1] / np.var(m.values[neg_mask]))
+    else:
+        downside_beta = beta
+    ivol_pct = float(np.std(resid.values, ddof=1) * np.sqrt(252) * 100.0)
+    return ncskew, duvol, es_5pct, downside_beta, ivol_pct
+
+
 def compute_max_drawdown_pct(price_series: pd.Series) -> float:
     s = price_series.dropna()
     if len(s) < 20:
@@ -217,6 +248,9 @@ def main() -> None:
         mkt_cum = float((1.0 + mkt_win).prod() - 1.0) if len(mkt_win) >= 20 else 0.0
         fwd_abn_bps = float((win_ret - mkt_cum) * 10000.0) if pd.notna(win_ret) else np.nan
 
+        win_rets_d = daily_rets[t].loc[(daily_rets.index >= start_dt) & (daily_rets.index <= end_dt)]
+        ncskew, duvol, es_5pct, downside_beta, ivol_pct = compute_crash_metrics(win_rets_d, mkt_total_d)
+
         past_vol_series = vol_d[t].loc[vol_d.index <= fdate].dropna() if t in vol_d.columns else pd.Series(dtype=float)
         trailing_vol = float(past_vol_series.iloc[-1]) if len(past_vol_series) else np.nan
 
@@ -227,6 +261,11 @@ def main() -> None:
             "ret_window_start": start_dt.strftime("%Y-%m-%d"),
             "fwd_drawdown_pct": round(fwd_dd, 3) if pd.notna(fwd_dd) else np.nan,
             "fwd_abn_ret_bps": round(fwd_abn_bps, 2) if pd.notna(fwd_abn_bps) else np.nan,
+            "ncskew": round(ncskew, 4) if pd.notna(ncskew) else np.nan,
+            "duvol": round(duvol, 4) if pd.notna(duvol) else np.nan,
+            "es_5pct": round(es_5pct, 3) if pd.notna(es_5pct) else np.nan,
+            "downside_beta": round(downside_beta, 4) if pd.notna(downside_beta) else np.nan,
+            "ivol_pct": round(ivol_pct, 2) if pd.notna(ivol_pct) else np.nan,
             "trailing_vol_pct": round(trailing_vol, 2) if pd.notna(trailing_vol) else np.nan,
         })
 
