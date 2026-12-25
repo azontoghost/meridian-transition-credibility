@@ -284,6 +284,36 @@ export default function App() {
     setTimeout(() => setCopiedBib(false), 1800);
   };
 
+  const exportAuditCsv = () => {
+    if (!bundle) return;
+    const rows = bundle.auditPassages.filter((p) => auditRatings[p.audit_id] !== undefined);
+    if (rows.length === 0) return;
+    const header = 'audit_id,accession_number,sector,fiscal_year,auto_rhetoric_score,human_rating_1to5';
+    const body = rows.map(
+      (r) => `${r.audit_id},${r.accession_number},"${r.sector}",${r.fiscal_year},${r.talk_rhetoric_score.toFixed(4)},${auditRatings[r.audit_id]}`
+    );
+    const blob = new Blob([[header, ...body].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'human_audit_ratings.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const auditCorr = useMemo(() => {
+    if (!bundle) return null;
+    const pairs = bundle.auditPassages
+      .filter((p) => auditRatings[p.audit_id] !== undefined)
+      .map((p) => ({ x: p.talk_rhetoric_score, y: auditRatings[p.audit_id] }));
+    if (pairs.length < 3) return null;
+    const mx = pairs.reduce((s, p) => s + p.x, 0) / pairs.length;
+    const my = pairs.reduce((s, p) => s + p.y, 0) / pairs.length;
+    const num = pairs.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0);
+    const den = Math.sqrt(pairs.reduce((s, p) => s + (p.x - mx) ** 2, 0) * pairs.reduce((s, p) => s + (p.y - my) ** 2, 0));
+    return den > 1e-8 ? num / den : 0;
+  }, [bundle, auditRatings]);
+
   const euCate = bundle?.heterogeneityCates.find((h) => h.subgroup.includes('EU / UK'));
 
   return (
@@ -943,9 +973,13 @@ export default function App() {
               </h2>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Rated {Object.keys(auditRatings).length} / {bundle.auditPassages.length} blind SEC climate passages
+                {auditCorr !== null ? ` · Live Pearson r vs. Auto Score = ${auditCorr.toFixed(3)}` : ''}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
+              <button className="tci-tab" disabled={Object.keys(auditRatings).length === 0} onClick={exportAuditCsv} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Download size={13} /> Export CSV
+              </button>
               <button className="tci-tab" disabled={auditIdx <= 0} onClick={() => setAuditIdx((i) => Math.max(0, i - 1))}>Prev</button>
               <button className="tci-tab" disabled={auditIdx >= bundle.auditPassages.length - 1} onClick={() => setAuditIdx((i) => Math.min(bundle.auditPassages.length - 1, i + 1))}>Next</button>
             </div>
