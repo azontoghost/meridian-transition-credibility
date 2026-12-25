@@ -110,21 +110,33 @@ local fs6 : display %5.3f `s6'
 local fb7 : display %6.1f `b7'
 local fs7 : display %5.1f `s7'
 
+local fr1 : display %5.3f `r1'
+local fr2 : display %5.3f `r2'
+local fr3 : display %5.3f `r3'
+local fr4 : display %5.3f `r4'
+local fr5 : display %5.3f `r5'
+local fr6 : display %5.3f `r6'
+
 file open ftex using "output/tables/tab_tci_main.tex", write replace
 file write ftex "\begin{table}[htbp]" _n
 file write ftex "\centering" _n
 file write ftex "\caption{Talk--Action Gaps, Left-Tail Crash Risk, and Equity Drawdowns}" _n
-file write ftex "\small" _n
+file write ftex "\setlength{\tabcolsep}{5pt}" _n
+file write ftex "\resizebox{\textwidth}{!}{%" _n
 file write ftex "\begin{tabular}{lcccccc}" _n
 file write ftex "\toprule" _n
 file write ftex " & (1) Drawdown & (2) Two-Way FE & (3) Sec\(\times\)Qtr+Ctrl & (4) NCSKEW & (5) DUVOL & (6) ES (5\%) \\" _n
 file write ftex "\midrule" _n
-file write ftex "Talk--Action Gap (\(Z\)) & `fb1' (`fs1') & `fb2' (`fs2') & `fb3' (`fs3') & `fb4' (`fs4') & `fb5' (`fs5') & `fb6' (`fs6') \\" _n
+file write ftex "Talk--Action Gap (\(Z\)) & `fb1' & `fb2' & `fb3' & `fb4' & `fb5' & `fb6' \\" _n
+file write ftex " & (`fs1') & (`fs2') & (`fs3') & (`fs4') & (`fs5') & (`fs6') \\" _n
+file write ftex "\addlinespace" _n
 file write ftex "Issuer \& Time FE & No & Yes & Yes & Yes & Yes & Yes \\" _n
 file write ftex "Sector\(\times\)Qtr \& Controls & No & No & Yes & No & No & No \\" _n
+file write ftex "\(R^2\) & `fr1' & `fr2' & `fr3' & `fr4' & `fr5' & `fr6' \\" _n
 file write ftex "Observations & `n1' & `n2' & `n3' & `n4' & `n5' & `n6' \\" _n
 file write ftex "\bottomrule" _n
-file write ftex "\end{tabular}" _n
+file write ftex "\end{tabular}%" _n
+file write ftex "}" _n
 file write ftex "\end{table}" _n
 file close ftex
 

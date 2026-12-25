@@ -213,15 +213,18 @@ def main() -> None:
         yerr=1.96 * mv_s.loc[~sig_mask, "se"], fmt="o", color="#64748b", ecolor="#cbd5e1", capsize=2.0, markersize=4.0, label="p >= 0.05"
     )
     ax_top.axhline(0, color="#9f1d35", ls="--", lw=1.0)
+    y_lo = float((mv_s["beta"] - 1.96 * mv_s["se"]).min()) - 0.5
+    y_hi = float((mv_s["beta"] + 1.96 * mv_s["se"]).max()) + 0.6
+    ax_top.set_ylim(min(y_lo, -2.5), max(y_hi, 2.5))
     ax_top.grid(True)
     ax_top.legend(loc="upper left", fontsize=8)
     ax_top.set_ylabel("Point Estimate (+1 SD Gap)")
     ax_top.set_title("64-Specification Multiverse Curve & Permutation Null", fontweight="bold", loc="left", fontsize=11)
 
-    inset = ax_top.inset_axes([0.66, 0.12, 0.31, 0.38])
+    inset = ax_top.inset_axes([0.65, 0.08, 0.32, 0.33])
     inset.hist(perm_draws, bins=18, color="#cbd5e1", edgecolor="#475569", density=True)
     inset.axvline(float(mv_s["beta"].median()), color="#0f766e", lw=1.6)
-    inset.set_title("250-Draw Placebo Null", fontsize=7.5)
+    inset.set_title("250-Draw Placebo Null", fontsize=7.5, pad=3)
     inset.tick_params(labelsize=6.5)
 
     choices = [
