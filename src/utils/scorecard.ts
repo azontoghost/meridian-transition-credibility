@@ -91,7 +91,7 @@ export function exportCompanyScorecardPng(issuer: IssuerRank, excerpt?: IssuerEx
   ctx.fillStyle = '#5a544c';
   ctx.font = '15px sans-serif';
   ctx.fillText(
-    'Source: Sarkodie, S. A. (2026), Meridian Transition Credibility · ORCID: 0000-0001-5035-5983',
+    'Source: Sarkodie, S. A. (2026), El99Link Research and Technologies LTD · ORCID: 0000-0001-5035-5983',
     48,
     592
   );

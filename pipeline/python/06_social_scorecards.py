@@ -90,7 +90,7 @@ def render_card(iss: dict, excerpt_obj: dict | None, out_path: Path) -> None:
 
     draw.text(
         (48, 574),
-        "Source: Sarkodie, S. A. (2026), Meridian Transition Credibility · ORCID: 0000-0001-5035-5983",
+        "Source: Sarkodie, S. A. (2026), El99Link Research and Technologies LTD · ORCID: 0000-0001-5035-5983",
         fill="#5a544c",
         font=f_lbl,
     )

@@ -26,8 +26,9 @@ npm install
 npm run dev
 ```
 
-## Author & Citation
+## Author, Licensing & Citation
 
 - **Corresponding Author:** Samuel Asumadu Sarkodie (`El99Link Research and Technologies LTD, Kumasi, Ghana`)
 - **Email:** [asumadusarkodiesamuel@yahoo.com](mailto:asumadusarkodiesamuel@yahoo.com)
 - **ORCID:** [https://orcid.org/0000-0001-5035-5983](https://orcid.org/0000-0001-5035-5983)
+- **License:** Dual-licensed under `AGPL-3.0-or-later` + **El99Link Commercial Enterprise License** (core workbench and modeling engine); harmonized academic replication datasets licensed under `CC BY-NC 4.0`. Copyright (c) 2026 El99Link Research and Technologies LTD, Kumasi, Ghana.

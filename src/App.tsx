@@ -270,12 +270,13 @@ export default function App() {
   }, [bundle, mvFilter]);
 
   const bibtexText = `@article{sarkodie_2026_meridian_tci,
-  author  = {Sarkodie, Samuel Asumadu},
-  title   = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
-  year    = {2026},
-  version = {3.0.0},
-  orcid   = {0000-0001-5035-5983},
-  email   = {asumadusarkodiesamuel@yahoo.com}
+  author       = {Sarkodie, Samuel Asumadu},
+  institution  = {El99Link Research and Technologies LTD, Kumasi, Ghana},
+  title        = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
+  year         = {2026},
+  version      = {3.1.0},
+  orcid        = {0000-0001-5035-5983},
+  email        = {asumadusarkodiesamuel@yahoo.com}
 }`;
 
   const copyBibtex = () => {
