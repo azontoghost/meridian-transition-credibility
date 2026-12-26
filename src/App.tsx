@@ -1,9 +1,11 @@
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Area,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
   Line,
   LineChart,
@@ -21,6 +23,7 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  Code,
   Copy,
   Download,
   ExternalLink,
@@ -30,6 +33,7 @@ import {
   Moon,
   Play,
   Search,
+  Share2,
   ShieldCheck,
   Sliders,
   Sun,
@@ -58,6 +62,38 @@ const POLICY_SHOCKS = [
   { day: 45, date: '2025-04-14', label: 'EU CSRD Stop-the-Clock' },
   { day: 58, date: '2026-05-29', label: 'SEC Proposes Full Rescission' },
 ];
+
+const SECTOR_PALETTE = [
+  '#9f1d35',
+  '#0f766e',
+  '#1d4ed8',
+  '#b45309',
+  '#7c3aed',
+  '#0284c7',
+  '#be185d',
+  '#4d7c0f',
+];
+
+const GLOSSARY = {
+  ncskew:
+    'Negative Coefficient of Skewness (NCSKEW): measures asymmetric left-tail equity crash risk; higher values indicate more severe sudden downward price crashes.',
+  dml:
+    'Double / Debiased Machine Learning: 5-fold cross-fitted nuisance estimation removing non-linear confounding from size, leverage, profitability, and sector.',
+  eb:
+    'Empirical-Bayes Shrinkage: pulls noisy firm-level rhetoric and action estimates toward sector-year means in proportion to estimation precision.',
+  twoway:
+    'Two-Way Clustering: standard errors clustered simultaneously by issuer and fiscal quarter to account for cross-sectional and serial correlation.',
+  hac:
+    'Newey-West HAC: heteroskedasticity- and autocorrelation-consistent standard errors (6-month lag) for monthly factor alphas.',
+};
+
+function TermTip({ tip }: { tip: string }) {
+  return (
+    <span className="tci-tip" tabIndex={0} data-tip={tip} aria-label={tip}>
+      ?
+    </span>
+  );
+}
 
 function highlightClimateText(text: string) {
   const tokens = text.split(/(\b(?:net[- ]zero|aspir\w*|commit\w*|pledg\w*|carbon[- ]neutral|\$\s*\d+(?:\.\d+)?\s*(?:million|billion)|renewable|solar|wind|hydrogen|capex|capital\s+expenditure|electrif\w*)\b)/gi);
@@ -116,6 +152,11 @@ export default function App() {
   const [auditRatings, setAuditRatings] = useState<Record<string, number>>({});
   const [auditIdx, setAuditIdx] = useState<number>(0);
   const [copiedBib, setCopiedBib] = useState<boolean>(false);
+  const [copiedShare, setCopiedShare] = useState<'thread' | 'embed' | null>(null);
+  const [embedMode, setEmbedMode] = useState<'frontier' | 'leaders' | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get('embed');
+    return raw === 'frontier' || raw === 'leaders' ? raw : null;
+  });
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -125,10 +166,20 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tParam = params.get('tab') as TabId | null;
+    const sParam = params.get('sector');
     const iParam = params.get('issuer');
     const cParam = params.get('compare');
+    const wParam = params.get('wTalk');
     if (tParam && TABS.some((t) => t.id === tParam)) setActiveTab(tParam);
+    if (sParam) setSectorFilter(sParam);
     if (cParam) setCompareTickers(cParam.split(',').slice(0, 4));
+    if (wParam) {
+      const n = Number(wParam);
+      if (Number.isFinite(n) && n >= 10 && n <= 90) {
+        setWTalk(n);
+        setWAction(100 - n);
+      }
+    }
 
     const base = import.meta.env.BASE_URL || './';
     fetch(`${base}data/tci_bundle.json`)
@@ -169,6 +220,18 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useEffect(() => {
+    if (embedMode) return;
+    const params = new URLSearchParams();
+    params.set('tab', activeTab);
+    if (sectorFilter !== 'ALL') params.set('sector', sectorFilter);
+    if (selectedTicker) params.set('issuer', selectedTicker);
+    if (compareTickers.length > 0) params.set('compare', compareTickers.join(','));
+    if (wTalk !== 50) params.set('wTalk', String(wTalk));
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [activeTab, sectorFilter, selectedTicker, compareTickers, wTalk, embedMode]);
 
   const handleUploadBundle = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -250,16 +313,78 @@ export default function App() {
 
   const carPivot = useMemo(() => {
     if (!bundle) return [];
-    const byDay = new Map<number, { rel_day: number; credible?: number; highGap?: number }>();
+    const byDay = new Map<
+      number,
+      {
+        rel_day: number;
+        credible?: number;
+        credibleBand?: [number, number];
+        highGap?: number;
+        highGapBand?: [number, number];
+      }
+    >();
     for (const row of bundle.eventCarsSummary) {
       if (row.rel_day > shockDay) continue;
       const cur = byDay.get(row.rel_day) ?? { rel_day: row.rel_day };
-      if (row.tier.startsWith('Credible')) cur.credible = Number(row.mean.toFixed(3));
-      if (row.tier.startsWith('High-Gap')) cur.highGap = Number(row.mean.toFixed(3));
+      const lo = Number((row.mean - 1.96 * row.sem).toFixed(3));
+      const hi = Number((row.mean + 1.96 * row.sem).toFixed(3));
+      if (row.tier.startsWith('Credible')) {
+        cur.credible = Number(row.mean.toFixed(3));
+        cur.credibleBand = [lo, hi];
+      }
+      if (row.tier.startsWith('High-Gap')) {
+        cur.highGap = Number(row.mean.toFixed(3));
+        cur.highGapBand = [lo, hi];
+      }
       byDay.set(row.rel_day, cur);
     }
     return Array.from(byDay.values()).sort((a, b) => a.rel_day - b.rel_day);
   }, [bundle, shockDay]);
+
+  const didSeries = useMemo(() => {
+    if (!bundle) return [];
+    return bundle.didEventStudy.map((d) => ({
+      ...d,
+      ciBand: [d.ci_low, d.ci_high] as [number, number],
+    }));
+  }, [bundle]);
+
+  const sectorScatterGroups = useMemo(() => {
+    const grouped = new Map<string, typeof filteredIssuers>();
+    for (const row of filteredIssuers) {
+      const list = grouped.get(row.sector) ?? [];
+      list.push(row);
+      grouped.set(row.sector, list);
+    }
+    return Array.from(grouped.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [filteredIssuers]);
+
+  const yoyMovers = useMemo(() => {
+    if (!bundle) return { improvers: [], wideners: [] };
+    const rankMap = new Map(bundle.rTciSummary.issuer_ranking.map((r) => [r.ticker, r]));
+    const movers: Array<{ ticker: string; company_name: string; sector: string; fromYear: number; toYear: number; deltaGap: number }> = [];
+    for (const [ticker, rows] of Object.entries(bundle.issuerHistory)) {
+      if (!rows || rows.length < 2) continue;
+      const sorted = [...rows].sort((a, b) => a.fiscal_year - b.fiscal_year);
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const deltaGap =
+        (last.talk_rhetoric_score - last.realized_action_score) -
+        (first.talk_rhetoric_score - first.realized_action_score);
+      const meta = rankMap.get(ticker);
+      movers.push({
+        ticker,
+        company_name: meta?.company_name ?? ticker,
+        sector: meta?.sector ?? '',
+        fromYear: first.fiscal_year,
+        toYear: last.fiscal_year,
+        deltaGap,
+      });
+    }
+    const improvers = [...movers].sort((a, b) => a.deltaGap - b.deltaGap).slice(0, 5);
+    const wideners = [...movers].sort((a, b) => b.deltaGap - a.deltaGap).slice(0, 5);
+    return { improvers, wideners };
+  }, [bundle]);
 
   const filteredMultiverse = useMemo(() => {
     if (!bundle) return [];
@@ -283,6 +408,30 @@ export default function App() {
     navigator.clipboard.writeText(bibtexText);
     setCopiedBib(true);
     setTimeout(() => setCopiedBib(false), 1800);
+  };
+
+  const copyThreadSummary = () => {
+    if (!bundle) return;
+    const shareUrl = window.location.href;
+    const lines = [
+      `Meridian Transition Credibility (Model #3) — Empirical Findings (${bundle.rTciSummary.n_issuers} Global Issuers):`,
+      `1. Credible transitioners earn +${bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct.toFixed(2)}%/yr net FF5+Mom alpha (25 bps costs).`,
+      `2. Under EU/UK mandatory assurance, +1 SD Talk-Action Gap increases crash risk by +${euCate?.ncskew_beta.toFixed(3) ?? '--'} NCSKEW (p = ${euCate?.ncskew_p.toFixed(4) ?? '--'}).`,
+      `3. Cross-sectional panel (SecxQtr FE + controls): +${bundle.stataMain[2]?.beta.toFixed(2) ?? '--'} pp forward drawdown.`,
+      `Explore interactive SEC filing evidence: ${shareUrl}`,
+    ];
+    navigator.clipboard.writeText(lines.join('\n'));
+    setCopiedShare('thread');
+    setTimeout(() => setCopiedShare(null), 2000);
+  };
+
+  const copyEmbedCode = () => {
+    const mode = activeTab === 'overview' ? 'leaders' : 'frontier';
+    const base = `${window.location.origin}${window.location.pathname}?embed=${mode}`;
+    const iframe = `<iframe src="${base}" width="100%" height="520" style="border:1px solid #e2e8f0;border-radius:8px;" loading="lazy" title="Meridian Transition Credibility Explorer"></iframe>`;
+    navigator.clipboard.writeText(iframe);
+    setCopiedShare('embed');
+    setTimeout(() => setCopiedShare(null), 2000);
   };
 
   const exportAuditCsv = () => {
@@ -317,12 +466,85 @@ export default function App() {
 
   const euCate = bundle?.heterogeneityCates.find((h) => h.subgroup.includes('EU / UK'));
 
+  if (embedMode && bundle) {
+    return (
+      <div className="tci-shell" style={{ padding: '16px 18px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.07em' }}>
+              MERIDIAN TRANSITION CREDIBILITY · EMBEDDED VIEW
+            </div>
+            <strong style={{ fontSize: 15 }}>
+              {embedMode === 'leaders' ? 'Top Credible vs. Widest Talk–Action Gaps' : 'Corporate Talk–Action Frontier'}
+            </strong>
+          </div>
+          <a
+            href={`${window.location.origin}${window.location.pathname}`}
+            target="_blank"
+            rel="noreferrer"
+            className="tci-tab active"
+            style={{ textDecoration: 'none', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+          >
+            Open Full Workbench <ExternalLink size={12} />
+          </a>
+        </div>
+        {embedMode === 'frontier' ? (
+          <div className="tci-card" style={{ height: 390 }}>
+            <ResponsiveContainer>
+              <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 10 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis type="number" dataKey="realized_action_score" name="Verified Green Action" domain={[0, 1]} />
+                <YAxis type="number" dataKey="talk_rhetoric_score" name="Sentence-Stance Rhetoric" domain={[0, 1]} />
+                <Tooltip
+                  formatter={(val: unknown, name: unknown) => [Number(val).toFixed(3), String(name)]}
+                  labelFormatter={(_, payload) => {
+                    const p = payload?.[0]?.payload as IssuerRank | undefined;
+                    return p ? `${p.ticker} · ${p.company_name} (${p.sector})` : '';
+                  }}
+                />
+                <Legend />
+                <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="#64748b" strokeDasharray="4 4" />
+                {sectorScatterGroups.map(([sector, rows], idx) => (
+                  <Scatter key={sector} name={sector} data={rows} fill={SECTOR_PALETTE[idx % SECTOR_PALETTE.length]} />
+                ))}
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="tci-grid-2">
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 14, color: 'var(--teal)' }}>Top 5 Most Credible Transitioners</h3>
+              {[...bundle.rTciSummary.issuer_ranking]
+                .sort((a, b) => b.tci_score - a.tci_score)
+                .slice(0, 5)
+                .map((r) => (
+                  <div key={r.ticker} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
+                    <span><strong>{r.ticker}</strong> · {r.company_name}</span>
+                    <span className="tci-num" style={{ color: 'var(--teal)', fontWeight: 700 }}>TCI {r.tci_score.toFixed(1)}</span>
+                  </div>
+                ))}
+            </div>
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 14, color: 'var(--accent)' }}>Top 5 Widest Talk–Action Gaps</h3>
+              {bundle.rTciSummary.issuer_ranking.slice(0, 5).map((r) => (
+                <div key={r.ticker} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
+                  <span><strong>{r.ticker}</strong> · {r.company_name}</span>
+                  <span className="tci-num" style={{ color: 'var(--accent)', fontWeight: 700 }}>+{r.talk_action_gap.toFixed(3)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="tci-shell">
       <header className="tci-header">
         <div>
           <div style={{ fontSize: 11, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.08em' }}>
-            MERIDIAN TRANSITION CREDIBILITY · MODEL #3 RESEARCH PLATFORM (v3.0)
+            MERIDIAN TRANSITION CREDIBILITY · MODEL #3 RESEARCH PLATFORM (v4.0)
           </div>
           <h1 className="tci-title">
             Talk–Action Gaps in Corporate Decarbonization &amp; Left-Tail Crash Risk
@@ -337,7 +559,27 @@ export default function App() {
             </a>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {bundle && (
+            <>
+              <button
+                className="tci-tab"
+                onClick={copyThreadSummary}
+                title="Copy 4-bullet research summary thread"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+              >
+                <Share2 size={13} /> {copiedShare === 'thread' ? 'Thread Copied' : 'Share Thread'}
+              </button>
+              <button
+                className="tci-tab"
+                onClick={copyEmbedCode}
+                title="Copy embeddable iframe widget HTML"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+              >
+                <Code size={13} /> {copiedShare === 'embed' ? 'Iframe Copied' : 'Embed'}
+              </button>
+            </>
+          )}
           <button
             className="tci-tab"
             onClick={() => setRefereeMode((v) => !v)}
@@ -424,7 +666,10 @@ export default function App() {
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{bundle.provenance.stage01.n_annual_filings} 10-K/20-F filings</div>
             </div>
             <div className="tci-card">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>FF5+Mom Net Alpha (25 bps)</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                FF5+Mom Net Alpha (25 bps)
+                <TermTip tip={GLOSSARY.hac} />
+              </div>
               <div className="tci-num" style={{ fontSize: 22, fontWeight: 700, color: 'var(--teal)' }}>
                 +{bundle.rTciSummary.ew_net25.ff5m_alpha_ann_pct.toFixed(2)}%/yr
               </div>
@@ -433,7 +678,10 @@ export default function App() {
               </div>
             </div>
             <div className="tci-card">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>EU/UK Assurance Crash Risk</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                EU/UK Assurance Crash Risk
+                <TermTip tip={GLOSSARY.ncskew} />
+              </div>
               <div className="tci-num" style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>
                 +{euCate?.ncskew_beta.toFixed(3) ?? '--'} NCSKEW
               </div>
@@ -480,19 +728,23 @@ export default function App() {
                       return p ? `${p.ticker} · ${p.company_name} (${p.sector})` : '';
                     }}
                   />
+                  <Legend />
                   <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="#64748b" strokeDasharray="4 4" />
-                  <Scatter
-                    name="Issuers"
-                    data={filteredIssuers}
-                    fill="#9f1d35"
-                    onClick={(pt: { payload?: IssuerRank }) => {
-                      const t = pt?.payload?.ticker;
-                      if (t) {
-                        setSelectedTicker(t);
-                        setActiveTab('issuers');
-                      }
-                    }}
-                  />
+                  {sectorScatterGroups.map(([sector, rows], idx) => (
+                    <Scatter
+                      key={sector}
+                      name={sector}
+                      data={rows}
+                      fill={SECTOR_PALETTE[idx % SECTOR_PALETTE.length]}
+                      onClick={(pt: { payload?: IssuerRank }) => {
+                        const t = pt?.payload?.ticker;
+                        if (t) {
+                          setSelectedTicker(t);
+                          setActiveTab('issuers');
+                        }
+                      }}
+                    />
+                  ))}
                 </ScatterChart>
               </ResponsiveContainer>
             </div>
@@ -529,6 +781,49 @@ export default function App() {
                 >
                   <span><strong>{r.ticker}</strong> · {r.company_name}</span>
                   <span className="tci-num" style={{ color: 'var(--accent)', fontWeight: 700 }}>+{r.talk_action_gap.toFixed(3)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="tci-grid-2">
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--teal)' }}>
+                <Award size={16} /> Biggest Gap Improvers (Multi-Year)
+              </h3>
+              {yoyMovers.improvers.map((m) => (
+                <div
+                  key={m.ticker}
+                  onClick={() => { setSelectedTicker(m.ticker); setActiveTab('issuers'); }}
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13 }}
+                >
+                  <span>
+                    <strong>{m.ticker}</strong> · {m.company_name}{' '}
+                    <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>({m.fromYear}–{m.toYear})</span>
+                  </span>
+                  <span className="tci-num" style={{ color: 'var(--teal)', fontWeight: 700 }}>
+                    {m.deltaGap.toFixed(3)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="tci-card">
+              <h3 style={{ marginTop: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)' }}>
+                <TrendingUp size={16} /> Biggest Gap Wideners (Multi-Year)
+              </h3>
+              {yoyMovers.wideners.map((m) => (
+                <div
+                  key={m.ticker}
+                  onClick={() => { setSelectedTicker(m.ticker); setActiveTab('issuers'); }}
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13 }}
+                >
+                  <span>
+                    <strong>{m.ticker}</strong> · {m.company_name}{' '}
+                    <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>({m.fromYear}–{m.toYear})</span>
+                  </span>
+                  <span className="tci-num" style={{ color: 'var(--accent)', fontWeight: 700 }}>
+                    {m.deltaGap >= 0 ? '+' : ''}{m.deltaGap.toFixed(3)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -575,8 +870,8 @@ export default function App() {
             </section>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 16 }}>
-            <section className="tci-card">
+          <div className="tci-grid-split">
+            <section className="tci-card tci-table-wrap">
               <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
                 <div style={{ position: 'relative', flex: 1 }}>
                   <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--muted)' }} />
@@ -734,7 +1029,7 @@ export default function App() {
               </h2>
               <div style={{ width: '100%', height: 290 }}>
                 <ResponsiveContainer>
-                  <LineChart data={carPivot}>
+                  <ComposedChart data={carPivot}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="rel_day" />
                     <YAxis unit="%" />
@@ -742,9 +1037,11 @@ export default function App() {
                     <Legend />
                     <ReferenceLine x={0} stroke="#334155" strokeDasharray="3 3" />
                     <ReferenceLine y={0} stroke="#94a3b8" />
+                    <Area type="monotone" dataKey="credibleBand" name="Credible 95% CI" fill="#0f766e" fillOpacity={0.14} stroke="none" />
+                    <Area type="monotone" dataKey="highGapBand" name="High-Gap 95% CI" fill="#9f1d35" fillOpacity={0.14} stroke="none" />
                     <Line type="monotone" dataKey="credible" name="Credible (Bottom Tercile)" stroke="#0f766e" dot={false} strokeWidth={2} />
                     <Line type="monotone" dataKey="highGap" name="High-Gap (Top Tercile)" stroke="#9f1d35" dot={false} strokeWidth={2} />
-                  </LineChart>
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
             </section>
@@ -755,17 +1052,16 @@ export default function App() {
               </h2>
               <div style={{ width: '100%', height: 290 }}>
                 <ResponsiveContainer>
-                  <LineChart data={bundle.didEventStudy}>
+                  <ComposedChart data={didSeries}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="rel_k" />
                     <YAxis />
                     <Tooltip />
                     <ReferenceLine x={-1} stroke="#9f1d35" strokeDasharray="3 3" />
                     <ReferenceLine y={0} stroke="#94a3b8" />
+                    <Area type="monotone" dataKey="ciBand" name="95% Confidence Band" fill="#1d4ed8" fillOpacity={0.16} stroke="none" />
                     <Line type="monotone" dataKey="beta" name="DiD Beta" stroke="#1d4ed8" strokeWidth={2} />
-                    <Line type="monotone" dataKey="ci_high" name="95% CI High" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
-                    <Line type="monotone" dataKey="ci_low" name="95% CI Low" stroke="#93c5fd" strokeDasharray="3 3" dot={false} />
-                  </LineChart>
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
             </section>
@@ -848,6 +1144,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Layers size={16} /> 64-Specification Multiverse Curve
+                <TermTip tip={GLOSSARY.eb} />
               </h2>
               <select value={mvFilter} onChange={(e) => setMvFilter(e.target.value)} className="tci-input">
                 <option value="ALL">All 64 Specifications</option>
@@ -875,8 +1172,11 @@ export default function App() {
           </section>
 
           <div className="tci-grid-2">
-            <section className="tci-card">
-              <h2 style={{ marginTop: 0, fontSize: 16 }}>Double / Debiased Machine Learning (5-Fold)</h2>
+            <section className="tci-card tci-table-wrap">
+              <h2 style={{ marginTop: 0, fontSize: 16 }}>
+                Double / Debiased Machine Learning (5-Fold)
+                <TermTip tip={GLOSSARY.dml} />
+              </h2>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--text)', textAlign: 'left' }}>
@@ -938,7 +1238,7 @@ export default function App() {
               <li>SEC EDGAR Annual Filings: <strong>{bundle.provenance.stage01.n_annual_filings}</strong> filings across <strong>{bundle.provenance.stage01.n_issuers_with_filings}</strong> issuers (CapEx XBRL coverage: {(bundle.provenance.stage01.capex_coverage_share * 100).toFixed(1)}%).</li>
               <li>EPA GHGRP Facility Emissions Match: <strong>{(bundle.provenance.stage01b.emissions_matched_share * 100).toFixed(1)}%</strong>.</li>
               <li>Market Returns &amp; French 5F+Mom: <strong>{bundle.provenance.stage01c.n_issuers_with_prices}</strong> priced issuers ({bundle.provenance.stage01c.n_monthly_rows.toLocaleString()} issuer-months).</li>
-              <li>R <code>fixest</code> vs. Stata Two-Way FE Parity: R = <strong>{bundle.rTciSummary.fixest_fe_parity.beta.toFixed(4)}</strong> vs. Stata = <strong>{bundle.stataMain[1]?.beta.toFixed(4) ?? '--'}</strong>.</li>
+              <li>R <code>fixest</code> vs. Stata Two-Way FE Parity <TermTip tip={GLOSSARY.twoway} />: R = <strong>{bundle.rTciSummary.fixest_fe_parity.beta.toFixed(4)}</strong> vs. Stata = <strong>{bundle.stataMain[1]?.beta.toFixed(4) ?? '--'}</strong>.</li>
             </ul>
             {refereeMode && (
               <div style={{ marginTop: 12, padding: 12, background: 'var(--surface-alt)', borderRadius: 6, fontSize: 12.5 }}>
