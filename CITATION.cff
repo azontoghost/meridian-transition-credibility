@@ -9,8 +9,11 @@ authors:
     orcid: "https://orcid.org/0000-0001-5035-5983"
 type: software
 license: AGPL-3.0-or-later
-version: "2.0.0"
-date-released: "2026-12-20"
+version: "4.0.0"
+date-released: "2026-12-26"
+doi: "10.5281/zenodo.25647633"
+url: "https://azontoghost.github.io/meridian-transition-credibility/"
+repository-code: "https://github.com/azontoghost/meridian-transition-credibility"
 keywords:
   - greenwashing
   - transition risk

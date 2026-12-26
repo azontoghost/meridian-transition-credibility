@@ -399,7 +399,9 @@ export default function App() {
   institution  = {El99Link Research and Technologies LTD, Kumasi, Ghana},
   title        = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
   year         = {2026},
-  version      = {3.1.0},
+  version      = {4.0.0},
+  doi          = {10.5281/zenodo.25647633},
+  url          = {https://doi.org/10.5281/zenodo.25647633},
   orcid        = {0000-0001-5035-5983},
   email        = {asumadusarkodiesamuel@yahoo.com}
 }`;

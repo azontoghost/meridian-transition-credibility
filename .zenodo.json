@@ -1,8 +1,8 @@
 {
   "title": "Meridian Transition Credibility: Talk-Action Gaps in Corporate Decarbonization",
-  "version": "2.0.0",
+  "version": "4.0.0",
   "upload_type": "software",
-  "description": "Reproducible polyglot (Python, R, Stata, Quarto) research toolkit measuring corporate transition rhetoric from SEC 10-K/20-F filings against realized XBRL capital expenditures, clean-tech innovation, and Climate TRACE / EPA facility emissions, with Fama-French 5F+Mom portfolio tests, staggered CSRD/SEC difference-in-differences, and a 32-specification multiverse suite.",
+  "description": "Reproducible polyglot (Python, R, Stata, Quarto) research toolkit measuring corporate transition rhetoric from SEC 10-K/20-F filings against realized XBRL capital expenditures, clean-tech innovation, and EPA GHGRP facility emissions across 119 global issuers, with Fama-French 5F+Mom portfolio tests, staggered CSRD/SEC difference-in-differences, Double ML, and a 64-specification multiverse + six-test placebo suite.",
   "creators": [
     {
       "name": "Sarkodie, Samuel Asumadu",

@@ -1,6 +1,11 @@
 # Meridian Transition Credibility (Model #3)
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25647633.svg)](https://doi.org/10.5281/zenodo.25647633)
+
 **Talk–Action Gaps in Corporate Decarbonization: An NLP-Derived Transition Credibility Index and Equity Drawdown Risk**
+
+**Live Interactive Workbench:** [https://azontoghost.github.io/meridian-transition-credibility/](https://azontoghost.github.io/meridian-transition-credibility/)  
+**Zenodo Dataset Archive (CC BY-NC 4.0):** [https://doi.org/10.5281/zenodo.25647633](https://doi.org/10.5281/zenodo.25647633)
 
 Reproducible polyglot research pipeline (**Python 3.10 + R 4.5.2 + Stata 17 MP + Quarto**) linking SEC EDGAR `10-K`/`20-F` climate disclosures, multi-taxonomy XBRL capital expenditures (`us-gaap` and `ifrs-full`), clean-technology innovation (PatentsView / EPO OPS with XBRL R&D fallback), realized facility emissions (Climate TRACE and EPA GHGRP), and Kenneth French 5-Factor + Momentum equity returns across 110 global listed issuers (2019–2026).
 
@@ -31,4 +36,19 @@ npm run dev
 - **Corresponding Author:** Samuel Asumadu Sarkodie (`El99Link Research and Technologies LTD, Kumasi, Ghana`)
 - **Email:** [asumadusarkodiesamuel@yahoo.com](mailto:asumadusarkodiesamuel@yahoo.com)
 - **ORCID:** [https://orcid.org/0000-0001-5035-5983](https://orcid.org/0000-0001-5035-5983)
+- **Zenodo Dataset DOI (v4.0.0):** [10.5281/zenodo.25647633](https://doi.org/10.5281/zenodo.25647633) (Concept DOI: `10.5281/zenodo.25647632`)
 - **License:** Dual-licensed under `AGPL-3.0-or-later` + **El99Link Commercial Enterprise License** (core workbench and modeling engine); harmonized academic replication datasets licensed under `CC BY-NC 4.0`. Copyright (c) 2026 El99Link Research and Technologies LTD, Kumasi, Ghana.
+
+```bibtex
+@article{sarkodie_2026_meridian_tci,
+  author       = {Sarkodie, Samuel Asumadu},
+  institution  = {El99Link Research and Technologies LTD, Kumasi, Ghana},
+  title        = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
+  year         = {2026},
+  version      = {4.0.0},
+  doi          = {10.5281/zenodo.25647633},
+  url          = {https://doi.org/10.5281/zenodo.25647633},
+  orcid        = {0000-0001-5035-5983},
+  email        = {asumadusarkodiesamuel@yahoo.com}
+}
+```
