@@ -10,7 +10,7 @@ This modeling workbench and software is **dual-licensed**:
 
 2. **El99Link Commercial Enterprise License:**  
    Organizations, financial institutions, consultancies, or SaaS providers seeking to integrate, deploy privately, white-label, or commercialize this software without AGPL-3.0 source-disclosure obligations may obtain a Commercial Enterprise License from:  
-   **El99Link Research and Technologies LTD** · Kumasi, Ashanti Region, Ghana · [asumadusarkodiesamuel@yahoo.com](mailto:asumadusarkodiesamuel@yahoo.com)
+   **El99Link Research and Technologies LTD** · Kumasi, Ashanti Region, Ghana · [info@el99link.com](mailto:info@el99link.com)
 
 3. **Harmonized Datasets & Trademarks:**  
    Unless otherwise noted, accompanying harmonized datasets and benchmark indices are licensed under **CC BY-NC 4.0** (commercial data licenses available from El99Link). All trademarks, logos, and brand names (including `El99Link`) remain the exclusive property of El99Link Research and Technologies LTD.

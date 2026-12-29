@@ -44,7 +44,7 @@ UNIVERSE_PATH = ROOT_DIR / "pipeline" / "issuer_universe.json"
 
 SEC_USER_AGENT = os.environ.get(
     "SEC_USER_AGENT",
-    "MeridianTransitionCredibility/2.0 (asumadusarkodiesamuel@yahoo.com)",
+    "MeridianTransitionCredibility/2.0 (samuel.sarkodie@el99link.com)",
 )
 
 CLIMATE_KEYWORDS = re.compile(

@@ -37,7 +37,7 @@ $LicenseText = @"
 Meridian Transition Credibility (Model #3) — Harmonized Dataset Release
 Copyright (c) 2026 El99Link Research and Technologies LTD, Kumasi, Ghana
 Principal Investigator: Samuel Asumadu Sarkodie (ORCID: 0000-0001-5035-5983)
-Contact: asumadusarkodiesamuel@yahoo.com
+Contact: samuel.sarkodie@el99link.com
 
 DATA LICENSE: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
 https://creativecommons.org/licenses/by-nc/4.0/

@@ -329,7 +329,7 @@ def main() -> None:
             "name": "Samuel Asumadu Sarkodie",
             "role": "Corresponding Author",
             "affiliation": "El99Link Research and Technologies LTD, Kumasi, Ghana",
-            "email": "asumadusarkodiesamuel@yahoo.com",
+            "email": "samuel.sarkodie@el99link.com",
             "orcid": "0000-0001-5035-5983",
         },
         "provenance": {"stage01": prov01, "stage01b": prov01b, "stage01c": prov01c},

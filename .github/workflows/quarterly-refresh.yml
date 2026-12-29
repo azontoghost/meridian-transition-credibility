@@ -25,7 +25,7 @@ jobs:
 
       - name: Probe latest SEC EDGAR submissions counts
         env:
-          SEC_USER_AGENT: "MeridianTransitionCredibility/3.0 (asumadusarkodiesamuel@yahoo.com)"
+          SEC_USER_AGENT: "MeridianTransitionCredibility/3.0 (samuel.sarkodie@el99link.com)"
         run: |
           python -c "
           import json, requests, pathlib

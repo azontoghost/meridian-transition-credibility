@@ -403,7 +403,7 @@ export default function App() {
   doi          = {10.5281/zenodo.25647633},
   url          = {https://doi.org/10.5281/zenodo.25647633},
   orcid        = {0000-0001-5035-5983},
-  email        = {asumadusarkodiesamuel@yahoo.com}
+  email        = {samuel.sarkodie@el99link.com}
 }`;
 
   const copyBibtex = () => {
@@ -553,8 +553,8 @@ export default function App() {
           </h1>
           <div style={{ fontSize: 13, color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
             <span>Samuel Asumadu Sarkodie · El99Link Research and Technologies LTD, Kumasi, Ghana</span>
-            <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: 'var(--blue)' }}>
-              asumadusarkodiesamuel@yahoo.com
+            <a href="mailto:samuel.sarkodie@el99link.com" style={{ color: 'var(--blue)' }}>
+              samuel.sarkodie@el99link.com
             </a>
             <a href="https://orcid.org/0000-0001-5035-5983" target="_blank" rel="noreferrer" style={{ color: 'var(--teal)' }}>
               ORCID: 0000-0001-5035-5983
