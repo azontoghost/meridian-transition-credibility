@@ -70,7 +70,7 @@ if ($env:ZENODO_TOKEN) {
     $headers = @{ Authorization = "Bearer $($env:ZENODO_TOKEN)" }
     $meta = @{
         metadata = @{
-            title = "Meridian Transition Credibility (Model #3): Harmonized Talk-Action Gap Dataset"
+            title = "Replication Data for: Talk–Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk"
             upload_type = "dataset"
             description = "Harmonized SEC EDGAR climate stance, verified green CapEx, and empirical-Bayes Transition Credibility Index dataset (CC BY-NC 4.0)."
             creators = @(

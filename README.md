@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25772305.svg)](https://doi.org/10.5281/zenodo.25772305)
 
-**Talk–Action Gaps in Corporate Decarbonization: An NLP-Derived Transition Credibility Index and Equity Drawdown Risk**
+**Talk–Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk**
 
 **Live Interactive Workbench:** [https://azontoghost.github.io/meridian-transition-credibility/](https://azontoghost.github.io/meridian-transition-credibility/)  
 **Zenodo Dataset Archive (CC BY-NC 4.0):** [https://doi.org/10.5281/zenodo.25772305](https://doi.org/10.5281/zenodo.25772305)
