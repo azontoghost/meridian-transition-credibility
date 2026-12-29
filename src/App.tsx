@@ -400,8 +400,9 @@ export default function App() {
   title        = {Talk--Action Gaps in Corporate Decarbonization: Sentence-Level Transition Credibility, Mandatory Assurance, and Left-Tail Equity Crash Risk},
   year         = {2026},
   version      = {4.0.1},
-  doi          = {10.5281/zenodo.25772305},
-  url          = {https://doi.org/10.5281/zenodo.25772305},
+  doi          = {10.5281/zenodo.25772444},
+  note         = {Replication Dataset DOI: 10.5281/zenodo.25772305},
+  url          = {https://doi.org/10.5281/zenodo.25772444},
   orcid        = {0000-0001-5035-5983},
   email        = {samuel.sarkodie@el99link.com}
 }`;

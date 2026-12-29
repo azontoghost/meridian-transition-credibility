@@ -11,7 +11,14 @@ type: software
 license: AGPL-3.0-or-later
 version: "4.0.1"
 date-released: "2026-12-29"
-doi: "10.5281/zenodo.25772305"
+doi: "10.5281/zenodo.25772444"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25772444"
+    description: "Replication Code (Software, AGPL-3.0-or-later)"
+  - type: doi
+    value: "10.5281/zenodo.25772305"
+    description: "Replication Data (Harmonized Dataset, CC BY-NC 4.0)"
 url: "https://azontoghost.github.io/meridian-transition-credibility/"
 repository-code: "https://github.com/azontoghost/meridian-transition-credibility"
 keywords:
