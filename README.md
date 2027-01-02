@@ -9,7 +9,7 @@
 **Zenodo Software Archive (`AGPL-3.0-or-later`):** [https://doi.org/10.5281/zenodo.25772444](https://doi.org/10.5281/zenodo.25772444)  
 **Zenodo Dataset Archive (`CC BY-NC 4.0`):** [https://doi.org/10.5281/zenodo.25772305](https://doi.org/10.5281/zenodo.25772305)
 
-Reproducible polyglot research pipeline (**Python 3.10 + R 4.5.2 + Stata 17 MP + Quarto**) linking SEC EDGAR `10-K`/`20-F` climate disclosures, multi-taxonomy XBRL capital expenditures (`us-gaap` and `ifrs-full`), clean-technology innovation (PatentsView / EPO OPS with XBRL R&D fallback), realized facility emissions (Climate TRACE and EPA GHGRP), and Kenneth French 5-Factor + Momentum equity returns across 110 global listed issuers (2019–2026).
+Reproducible polyglot research pipeline (**Python 3.10 + R 4.5.2 + Stata 17 MP + Quarto**) linking SEC EDGAR `10-K`/`20-F` climate disclosures, multi-taxonomy XBRL capital expenditures (`us-gaap` and `ifrs-full`), clean-technology innovation (PatentsView / EPO OPS with XBRL R&D fallback), realized facility emissions (Climate TRACE and EPA GHGRP), and Kenneth French 5-Factor + Momentum equity returns across 568 matched SEC-filing global listed issuers (4,013 annual `10-K`/`20-F` filings, 2019–2026).
 
 ## Pipeline Architecture
 1. **Stage 01a–01c (Python):** Live SEC EDGAR filing text + XBRL extraction, PatentsView/Climate TRACE/EPA ingestion, and daily/monthly equity returns + French 5F+Mom factors.

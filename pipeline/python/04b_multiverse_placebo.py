@@ -61,31 +61,53 @@ def fit_clustered_fe(
     if len(work) < 40:
         return np.nan, np.nan, np.nan, len(work), np.nan
 
-    fe_cols = [pd.get_dummies(work["issuer_idx"], prefix="iss", drop_first=True, dtype=float)]
+    fe2 = (work["sector"].astype(str) + "_" + work["yq_num"].astype(str)) if fe_mode == "secyq_ctrl" else work["yq_num"].astype(str)
     if fe_mode == "secyq_ctrl":
-        sec_yq = work["sector"].astype(str) + "_" + work["yq_num"].astype(str)
-        fe_cols.append(pd.get_dummies(sec_yq, prefix="syq", drop_first=True, dtype=float))
         ctrl_cols = ["x_gap", "clean_tech_score", "log_assets", "trailing_vol_pct"]
         if work["leverage"].notna().sum() > len(work) * 0.6:
             work["leverage"] = work["leverage"].fillna(work["leverage"].median())
             ctrl_cols.append("leverage")
     else:
-        fe_cols.append(pd.get_dummies(work["yq_num"], prefix="yq", drop_first=True, dtype=float))
         ctrl_cols = ["x_gap", "clean_tech_score"]
 
-    X = pd.concat([work[ctrl_cols]] + fe_cols, axis=1)
-    X = X.loc[:, X.nunique() > 1]
-    X = sm.add_constant(X, has_constant="add")
-    y = work[y_col].astype(float)
-
     if weighted:
-        w = np.clip(np.exp(np.clip(work["log_assets"].fillna(work["log_assets"].median()) - 20.0, -3.0, 4.0)), 0.1, 20.0)
-        mod = sm.WLS(y, X, weights=w)
+        w = np.clip(np.exp(np.clip(work["log_assets"].fillna(work["log_assets"].median()) - 20.0, -3.0, 4.0)), 0.1, 20.0).to_numpy(dtype=float)
     else:
-        mod = sm.OLS(y, X)
+        w = np.ones(len(work), dtype=float)
 
+    g1 = work["issuer_idx"].to_numpy()
+    g2 = fe2.to_numpy()
+    cols = [y_col] + ctrl_cols
+    mat = work[cols].astype(float).to_numpy().copy()
+
+    def _demean_two_way(arr: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        s1 = pd.Series(weights).groupby(g1).transform("sum").to_numpy()
+        s2 = pd.Series(weights).groupby(g2).transform("sum").to_numpy()
+        for _ in range(25):
+            prev = arr.copy()
+            for j in range(arr.shape[1]):
+                m1 = pd.Series(arr[:, j] * weights).groupby(g1).transform("sum").to_numpy() / s1
+                arr[:, j] -= m1
+                m2 = pd.Series(arr[:, j] * weights).groupby(g2).transform("sum").to_numpy() / s2
+                arr[:, j] -= m2
+            if np.max(np.abs(arr - prev)) < 1e-9:
+                break
+        return arr
+
+    mat_dm = _demean_two_way(mat, w)
+    y_dm = mat_dm[:, 0]
+    X_dm = pd.DataFrame(mat_dm[:, 1:], columns=ctrl_cols, index=work.index)
+    X_dm = X_dm.loc[:, X_dm.std() > 1e-10]
+
+    mod = sm.WLS(y_dm, X_dm, weights=w) if weighted else sm.OLS(y_dm, X_dm)
     res = mod.fit(cov_type="cluster", cov_kwds={"groups": work["issuer_idx"]})
-    return float(res.params["x_gap"]), float(res.bse["x_gap"]), float(res.pvalues["x_gap"]), int(res.nobs), float(res.rsquared)
+
+    y_raw = work[y_col].astype(float).to_numpy()
+    y_mean_w = float(np.average(y_raw, weights=w))
+    tss = float(np.sum(w * (y_raw - y_mean_w) ** 2))
+    rss = float(np.sum(w * (res.resid ** 2)))
+    r2_full = float(max(0.0, 1.0 - rss / tss)) if tss > 1e-12 else 0.0
+    return float(res.params["x_gap"]), float(res.bse["x_gap"]), float(res.pvalues["x_gap"]), int(res.nobs), r2_full
 
 
 def run_double_ml(df: pd.DataFrame, outcomes: list[str], seed: int) -> pd.DataFrame:

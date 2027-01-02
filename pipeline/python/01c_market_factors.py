@@ -96,16 +96,28 @@ def fetch_ken_french(mode: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 def fetch_prices(issuers: list[dict[str, Any]], mode: str) -> pd.DataFrame:
     MKT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     px_path = MKT_CACHE_DIR / "prices_daily.parquet"
-    if mode != "live" and px_path.exists():
-        return pd.read_parquet(px_path)
     if mode == "offline":
         return pd.read_parquet(px_path)
 
-    tickers = [iss["ticker"] for iss in issuers if not iss["delisted"]]
+    existing_px: pd.DataFrame | None = None
+    if mode != "live" and px_path.exists():
+        existing_px = pd.read_parquet(px_path)
+        existing_px.index = pd.to_datetime(existing_px.index).tz_localize(None)
+
+    all_tickers = [iss["ticker"] for iss in issuers if not iss["delisted"]]
+    if existing_px is not None:
+        tickers = [t for t in all_tickers if t not in existing_px.columns]
+        if not tickers:
+            return existing_px
+    else:
+        tickers = all_tickers
+
     frames: list[pd.DataFrame] = []
-    for i in range(0, len(tickers), 25):
-        batch = tickers[i : i + 25]
+    for i in range(0, len(tickers), 50):
+        batch = tickers[i : i + 50]
         data = yf.download(batch, start="2018-01-01", end="2026-07-01", auto_adjust=True, progress=False, threads=True)
+        if data is None or data.empty:
+            continue
         if isinstance(data.columns, pd.MultiIndex):
             close = data["Close"]
         else:
@@ -113,9 +125,18 @@ def fetch_prices(issuers: list[dict[str, Any]], mode: str) -> pd.DataFrame:
             close.columns = batch
         frames.append(close)
 
-    px = pd.concat(frames, axis=1)
-    px.index = pd.to_datetime(px.index).tz_localize(None)
-    px.sort_index(inplace=True)
+    if frames:
+        new_px = pd.concat(frames, axis=1)
+        new_px.index = pd.to_datetime(new_px.index).tz_localize(None)
+        new_px.sort_index(inplace=True)
+        if existing_px is not None:
+            px = existing_px.join(new_px, how="outer")
+        else:
+            px = new_px
+    elif existing_px is not None:
+        px = existing_px
+    else:
+        px = pd.DataFrame()
 
     # Attempt delisted X via Stooq / Yahoo; if unavailable, construct terminal cash path up to 2025-06-18
     for iss in issuers:

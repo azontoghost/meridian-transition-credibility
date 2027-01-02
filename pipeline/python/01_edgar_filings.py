@@ -332,6 +332,7 @@ def main() -> None:
             ppe = fin.get("ppe")
             lt_debt = fin.get("lt_debt")
 
+            capex = abs(capex) if capex is not None else None
             capex_to_assets = (capex / assets) if (capex is not None and assets and assets > 0) else np.nan
             rd_to_rev = (rd / rev) if (rd is not None and rev and rev > 0) else 0.0
             leverage = (lt_debt / assets) if (lt_debt is not None and assets and assets > 0) else np.nan

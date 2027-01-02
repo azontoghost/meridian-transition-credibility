@@ -1,10 +1,10 @@
 {
   "project": "meridian-transition-credibility",
-  "version": "2.0.0",
+  "version": "5.0.0",
   "start_year": 2019,
   "end_year": 2025,
   "event_horizon_end": "2026-06-30",
-  "n_issuers_target": 100,
+  "n_issuers_target": 450,
   "gap_threshold_quantile": 0.80,
   "random_seed": 202603,
   "transaction_cost_bps_grid": [0, 10, 25, 50],
